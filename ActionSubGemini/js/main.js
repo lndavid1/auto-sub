@@ -1814,15 +1814,66 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
         return finalized;
     }
 
+    // ==========================================
+    // BỘ XOAY GÓC KỂ CHUYỆN NGẪU NHIÊN CHO BƯỚC 2 (DYNAMIC STORY ANGLE ROTATOR)
+    // ==========================================
+    const STORY_ANGLES = [
+        {
+            id: 'thrifty_realist',
+            name: 'The Thrifty Realist (Thực dụng & Tiết kiệm)',
+            directive: 'You are mildly grumbling about how overpriced new store-bought tools and gadgets have gotten lately. You are determined to repurpose scrap parts and old hardware from around the shop to get the job done for free and save your money.'
+        },
+        {
+            id: 'skeptical_experimenter',
+            name: 'The Skeptical Experimenter (Nửa tin nửa ngờ)',
+            directive: 'At first, you openly admit this idea looks a little odd or cobbled together. You invite the viewer to stick around and test it out with you step by step to see if it actually holds up in the end.'
+        },
+        {
+            id: 'quiet_saturday_chat',
+            name: 'The Quiet Saturday Chat (Trò chuyện nhẹ nhàng)',
+            directive: 'Your tone is calm, unhurried, and relaxed—like two neighbors standing beside a workbench on a quiet Saturday afternoon. Take your time, speak plainly, and enjoy the process without any hype or rush.'
+        },
+        {
+            id: 'honest_confession',
+            name: 'The Honest Confession (Tự trào chuyện cũ)',
+            directive: 'Candidly share that for years you used to ruin or toss out pieces like this, until you finally stumbled onto a much simpler approach. Keep it humble, self-deprecating, and grounded.'
+        },
+        {
+            id: 'lazy_smart_craftsman',
+            name: 'The Lazy-Smart Craftsman (Mẹo nhàn tay)',
+            directive: 'Focus on saving elbow grease and working smarter instead of harder. Emphasize how this simple shop approach saves your hands and wrists while still giving a cleaner result than the tiring traditional way.'
+        },
+        {
+            id: 'pure_curiosity_builder',
+            name: 'The Pure Curiosity Builder (Bí mật từng mảnh ghép)',
+            directive: 'Guide the viewer quietly through seemingly unrelated scrap pieces one by one, keeping their true combined purpose under wraps until the moment the pieces finally come together.'
+        }
+    ];
+
+    function pickNextStoryAngle() {
+        let lastAngleId = '';
+        try {
+            lastAngleId = localStorage.getItem('actionsub_last_story_angle') || '';
+        } catch (e) {}
+
+        const eligible = STORY_ANGLES.filter(a => a.id !== lastAngleId);
+        const pool = eligible.length > 0 ? eligible : STORY_ANGLES;
+        const picked = pool[Math.floor(Math.random() * pool.length)];
+
+        try {
+            localStorage.setItem('actionsub_last_story_angle', picked.id);
+        } catch (e) {}
+
+        return picked;
+    }
+
     /**
      * BƯỚC 2 (Storyline Unifier):
      * - Chuẩn hoá & nội suy toàn bộ timestamp qua sanitizeAndInterpolateTimestamps(segments)
      *   để đảm bảo 100% tăng dần tuyệt đối (start[i] >= end[i-1]).
-     * - Chuyển danh sách thành mảng JSON có đánh số ID cố định:
-     *   [{ "id": 1, "time": "00:00:02,000 --> 00:00:05,500", "text": "..." }, ...]
-     * - Gửi phần "text" qua 1 lần gọi text-only để biên tập mạch truyện liền mạch,
-     *   xoá sạch khớp nối chunk 90s, giấu bài gây tò mò (No-Spoiler) và chèn tương tác khán giả.
-     * - Ghép phần "text" đã biên tập vào đúng "time" đã chuẩn hoá theo từng "id" (tuyệt đối không xoá câu, không lệch 1ms).
+     * - Tự động xoay góc kể chuyện ngẫu nhiên (STORY_ANGLES) tránh lặp lại lần chạy trước.
+     * - Áp dụng Anti-Cliché Blacklist, văn nói mộc mạc tự nhiên và temperature: 0.95 / topP: 0.95.
+     * - Ghép phần "text" đã biên tập vào đúng "time" đã chuẩn hoá theo từng "id" (khoá cứng 100% ID & timestamp).
      */
     async function unifyAndRefineStoryline(rawSrt, personaMode, storyContext, language, apiKey, modelCandidatesInput = ['gemini-3.8-flash']) {
         if (!rawSrt || !rawSrt.trim()) {
@@ -1847,7 +1898,9 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
             ? modelCandidatesInput
             : [resolvePrimaryModel(modelCandidatesInput)];
 
+        const selectedAngle = pickNextStoryAngle();
         addLog(`🔗 BƯỚC 2 (Storyline Unifier): Đang biên tập nối mạch truyện cho ${sourceItems.length} câu phụ đề (Khoá cứng 100% Timestamp đã chuẩn hoá)...`, "step");
+        addLog(`🎭 Góc kể chuyện ngẫu nhiên (Story Angle): ${selectedAngle.name}`, "info");
 
         const totalItems = sourceItems.length;
         const introEndId = Math.max(1, Math.round(totalItems * 0.2));
@@ -1857,24 +1910,23 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
         const finalClimaxStartId = Math.max(1, totalItems - 2);
 
         const topicNote = (storyContext && storyContext.trim().length > 0)
-            ? `Chủ đề / Cốt truyện chính của video (chỉ dùng để hiểu bối cảnh, TUYỆT ĐỐI KHÔNG spoil/nói toạc kết quả ngay câu đầu): "${storyContext.trim()}".`
-            : `Chủ đề chính của video: Tự đọc lướt toàn bộ mảng câu từ đầu đến cuối để hiểu trình tự thật của video (làm đồ gá, đánh bóng, mài, thử nghiệm cuối cùng...).`;
+            ? `Chủ đề / Cốt truyện chính của video (chỉ dùng để hiểu bối cảnh, TUYỆT ĐỐI KHÔNG nói toạc tên món đồ hay kết quả ở câu đầu): "${storyContext.trim()}".`
+            : `Chủ đề chính của video: Tự đọc lướt toàn bộ mảng câu từ đầu đến cuối để nắm trình tự thật của cả video trước khi viết.`;
 
         const isEnglishTarget = language.toLowerCase().includes('english') || language.toLowerCase().includes('tiếng anh') || language.toLowerCase() === 'en';
         const targetLangNote = isEnglishTarget
-            ? 'American English (Authentic US Senior Craftsman & Garage Workshop style)'
-            : `${language} (Biên dịch/Việt hóa tự nhiên theo đúng giọng điệu người thợ già Mỹ hóm hỉnh, từng trải đang trò chuyện tâm tình trong xưởng)`;
+            ? 'Natural Spoken American English (Authentic 65+ US workshop craftsman talking casually to camera)'
+            : `${language} (Văn nói mộc mạc, tự nhiên như bác thợ già Mỹ 65+ đang vừa làm vừa tâm tình trước máy quay)`;
 
         const step2SystemInstruction =
-`You are Step 2: Master Storyline Unifier & US Senior Craftsman Narrator.
-Before rewriting ANY single cue, you MUST scan the ENTIRE chronological list from id 1 to the very last id to understand the true global arc of the video (where the jig/fixture is made, where polishing happens, where sharpening happens, and where the true final test occurs).
-Your audience is Men aged 65+ in the United States who love workshop DIY, sharpening, and restoring tools.
-Core rules you MUST obey:
-1. Seamless Global Continuity & Zero Chunk Seams: Eliminate any repeated "Start by..." or re-introductions caused by 90-second video chunking. Never declare "Finally, let's test it" or "Done!" in the middle of the video—reserve the climax strictly for the final 2-3 cues.
-2. No-Spoiler Curiosity Storytelling (70% Curiosity & Shop Banter + 30% Light Savvy Tips): NEVER reveal the final gadget name in cue #1. Whenever picking up a new/odd scrap material, hide its real purpose for 1-2 cues with teasing curiosity hooks before revealing the trick.
-3. Explicit Phase-to-Phase Bridges: At the first cue of every new major Phase, smoothly bridge from the part just finished to the next part so every action serves ONE unified goal.
-4. Natural Audience Engagement: Weave 3 to 5 warm, natural viewer-engagement questions/prompts evenly across the video (beginning, middle, and end).
-5. Hard-Lock 100% of original JSON item count and "id" numbers.`;
+`You are Step 2: Storyline Unifier & Authentic US Workshop Narrator (Male, 65+).
+Before rewriting ANY line, scan the ENTIRE chronological list from id 1 to the last id so you understand the full real sequence of the video.
+Your assigned Story Angle for THIS video ONLY is:
+- Angle: ${selectedAngle.name}
+- Mood & Approach: ${selectedAngle.directive}
+
+Write like the genuine spoken words of a real 65+ American craftsman talking casually to himself in front of a camera in his garage—plain, grounded, unscripted, never like an infomercial host or clickbait announcer.
+You MUST obey the Strict Anti-Cliché Blacklist, eliminate 90-second chunk seams, bridge phases naturally, hide the final reveal early on, and keep 100% of the original JSON item count and "id" numbers locked.`;
 
         const unifierPrompt =
 `Bạn nhận được một mảng JSON gồm ${totalItems} câu phụ đề thô từ Bước 1 (đánh số "id" cố định từ 1 đến ${totalItems}) ghi nhận các hành động theo đúng trình tự thời gian từ đầu đến cuối video.
@@ -1882,59 +1934,47 @@ ${topicNote}
 Ngôn ngữ đầu ra bắt buộc cho trường "text": ${targetLangNote}.
 
 ===================================================================
-1. ĐỌC LƯỚT TOÀN CỤC & XÓA SẠCH "KHỚP NỐI CHUNK 90 GIÂY"
+1. GÓC KỂ CHUYỆN ĐƯỢC CHỈ ĐỊNH CHO VIDEO NÀY (STORY ANGLE)
 ===================================================================
-- TRƯỚC KHI VIẾT LẠI BẤT KỲ CÂU NÀO: Hãy đọc lướt toàn bộ ${totalItems} câu từ id 1 đến id ${totalItems} để nắm rõ trình tự thật của cả video (đâu là phần làm đồ gá/ê-tô, đâu là phần đánh bóng/xử lý chi tiết, đâu là phần mài, đâu là lúc cắt thử cuối cùng).
-- LUẬT XÓA LẶP Ở RANH GIỚI 90 GIÂY: Dữ liệu Bước 1 được ghép từ nhiều đoạn 90 giây nên ở điểm nối giữa các đoạn có thể có 2 câu liên tiếp cùng mô tả một thao tác hoặc câu sau đột ngột nói "Start by..." / giới thiệu lại vật liệu vừa cầm. Câu phía sau TUYỆT ĐỐI KHÔNG được nói lại "Start by..." hay giới thiệu lại vật liệu đó — hãy biến nó thành câu dẫn tiếp nối tự nhiên, lời bình luận hóm hỉnh hoặc câu gợi mở tò mò!
-- LUẬT GIỮ CAO TRÀO ĐẾN PHÚT CHÓT: TUYỆT ĐỐI KHÔNG tuyên bố "Finally, let's test it", "All done!", "Now it's finished" ở giữa chừng khi phía sau vẫn còn các thao tác mài, kẹp hoặc chỉnh sửa. Chỉ được đẩy cao trào kết quả thực sự ở đúng 2-3 câu cuối cùng (từ id ${finalClimaxStartId} đến id ${totalItems}) khi video thực sự bước vào cảnh kiểm tra thành quả!
+- Phong cách bắt buộc: ${selectedAngle.name}
+- Tâm trạng & cách tiếp cận: ${selectedAngle.directive}
+- Hãy giữ xuyên suốt tâm trạng và góc nhìn này từ câu mở đầu cho tới câu kết để video có màu sắc riêng biệt, tuyệt đối không dập khuôn theo các video khác.
 
 ===================================================================
-2. CHÂN DUNG KHÁN GIẢ & LUẬT "GIẤU BÀI & GÂY TÒ MÒ" (NO-SPOILER CURIOSITY)
+2. STRICT BLACKLIST (DANH SÁCH CẤM TUYỆT ĐỐI - KHÔNG ĐƯỢC DÙNG)
 ===================================================================
-- Đối tượng người xem: Nam giới trên 65 tuổi tại Hoa Kỳ, yêu thích sửa chữa, mài dũa dụng cụ, phục chế đồ cũ và làm việc trong xưởng (garage/workshop).
-- Giọng văn: Như một bác thợ già Mỹ lành nghề, hóm hỉnh, từng trải đang vừa làm vừa tâm tình với bạn bè trong xưởng. Dùng từ vựng đời thường chuẩn chất thợ Mỹ (folks, fellas, boys, old timer's trick, shop, workbench, scrap bin, bevel, burr, steady hand, sweet spot, good as new, slice like butter...).
-- CẤM NÓI TOẠC KẾT QUẢ TỪ SỚM (HIDE THE REVEAL):
-  + Câu mở đầu (id 1) TUYỆT ĐỐI KHÔNG nói thẳng tên món đồ sắp chế (KHÔNG nói "we're building a sharpening jig today" hay "today we're making a vise"). Hãy mở bằng câu hỏi hoặc nhận xét gợi tò mò về món phế liệu/dụng cụ đơn giản đang cầm trên tay và hứa hẹn một mẹo bất ngờ ở cuối video!
-  + Khi sang bước mới hoặc cầm lên vật liệu lạ (ống đồng, miếng gỗ, ke sắt, bu-lông cũ...), GIẤU công dụng thật của nó trong 1-2 câu đầu — thay vì giải thích ngay, hãy thả câu khơi gợi:
-    * "Bet you wouldn't guess what this old scrap of copper is about to become..."
-    * "Looks odd right now, doesn't it? Just wait a second..."
-    * "Don't blink on this next part—this little twist changes everything..."
-    * "Most folks would toss this right in the scrap bin, but watch closely..."
-- TỶ LỆ VÀNG 70% DẪN DẮT TÒ MÒ & KỂ CHUYỆN XƯỞNG + 30% MẸO HƯỚNG DẪN NHẸ:
-  + Chỉ hé lộ ngắn gọn "bí quyết nhà nghề" khi thao tác đã rõ ràng trên hình:
-    * "Just keep a light touch right here so you don't overheat the steel..."
-    * "Snug it down just enough so it holds that sweet spot angle..."
+- CẤM TUYỆT ĐỐI các từ/cụm từ sáo rỗng sau (không dùng dưới bất kỳ biến thể nào):
+  "Morning fellas", "grab a coffee", "drawer full of", "lying around", "old-timer", "pure magic", "garage magic", "rock-solid", "razor-sharp", "world of headache", "heap of headaches", "Be honest in the comments", "Bet you wouldn't guess".
+- Hạn chế tối đa gọi "fellas" hoặc "boys": cả video chỉ được dùng tối đa 1 đến 2 lần (hoặc không cần dùng). Ưu tiên xưng hô tự nhiên bằng "I", "you", "we", "folks".
+- CẤM LẠM DỤNG DẤU GẠCH NGANG DÀI ("—"): Cả bài chỉ được dùng tối đa 3 đến 4 lần dấu "—". Hãy thay bằng dấu chấm (.), dấu phẩy (,) và ngắt thành các câu ngắn tự nhiên.
 
 ===================================================================
-3. CẦU NỐI CHUYỂN CẢNH (PHASE-TO-PHASE BRIDGING) & MẠCH TRUYỆN THỐNG NHẤT
+3. VĂN NÓI CHÂN THỰC, GIẤU BÀI TỰ NHIÊN & TƯƠNG TÁC ĐỜI THƯỜNG
 ===================================================================
-- Xác định rõ các Giai đoạn lớn (Phases) của video. Tại câu ĐẦU TIÊN của mỗi giai đoạn mới, BẮT BUỘC phải viết câu cầu nối giải thích rõ mối liên hệ với bước vừa làm xong:
-  * "Now that our field vise is locked down solid, we still need a proper grip for our file..."
-  * "With those dowels prepped, let's head to the dirt to anchor them down..."
-- TUYỆT ĐỐI KHÔNG dùng cụm từ tách rời mạch truyện như "for a quick project", "in another project" ở giữa video. Mọi thao tác từ id 1 đến id ${totalItems} đều phục vụ DUY NHẤT MỘT mục tiêu tổng thể.
-- Nhịp độ toàn bài:
-  + Đầu video (id 1 ➔ ${introEndId}): Mở đầu gần gũi, giấu kết quả, gieo tò mò về món đồ/vấn đề quen thuộc trong xưởng.
-  + Giữa video (id ${bodyStartId} ➔ ${bodyEndId}): Nối mượt từng giai đoạn bằng cầu nối tự nhiên, liên tục giấu bài ở các vật liệu mới, đan xen mẹo thợ ngắn gọn.
-  + Cuối video (id ${outroStartId} ➔ ${totalItems}): Dồn sự hồi hộp và chỉ bùng nổ cao trào kiểm tra thành quả ở đúng 2-3 câu cuối (id ${finalClimaxStartId} ➔ ${totalItems}).
+- Viết như lời nói miệng thật của một người thợ Mỹ ngoài 65 tuổi đang đứng làm việc và trò chuyện một mình trước máy quay: mộc mạc, gần gũi, đời thường, không phô trương, không giọng quảng cáo.
+- Tránh lặp lại cấu trúc khô khan [Động từ mệnh lệnh] + [giải thích]. Thay vào đó, hãy xen kẽ tự nhiên giữa:
+  + Lời tự sự ngôi thứ nhất (chia sẻ cảm nhận tay, suy nghĩ cá nhân, lý do mình làm theo cách này).
+  + Những câu nhận xét ngắn gọn, đời thường (4 đến 7 từ) xen giữa các câu dài hơn (tổng thể trung bình 8 đến 15 từ/câu, dễ đọc cho người lớn tuổi).
+  + Sự tò mò tinh tế & Giấu bài tự nhiên (No-Spoiler):
+    * Câu mở đầu (id 1) KHÔNG được nói toạc tên món đồ sắp chế tạo. Hãy đi vào vấn đề hoặc món đồ vụn trên tay theo đúng tâm trạng của Story Angle đã chọn.
+    * Khi lấy một vật liệu lạ ra, chỉ nói kiểu ngập ngừng tự nhiên như đang giữ một bí mật nhỏ với bạn bè, không dùng văn phong giật tít.
+    * Giữ tỷ lệ khoảng 70% kể chuyện xưởng & dẫn dắt tự nhiên + 30% mẹo kỹ thuật nhẹ nhàng đúng lúc thao tác rõ trên hình.
+  + Tương tác khán giả đời thường: Rải 2 đến 3 câu hỏi chuyện đời thường tự nhiên (tuyệt đối không viết theo mẫu cố định, không sáo rỗng) để khơi gợi người xem muốn bình luận chia sẻ cách làm riêng của họ.
 
 ===================================================================
-4. CHÈN LỜI THOẠI TƯƠNG TÁC KHÁN GIẢ TỰ NHIÊN (AUDIENCE ENGAGEMENT)
+4. ĐỒNG BỘ TOÀN CỤC, XÓA KHỚP NỐI CHUNK 90 GIÂY & CẦU NỐI GIAI ĐOẠN
 ===================================================================
-- Rải đều khoảng 3 đến 5 câu tương tác trực tiếp với người xem xuyên suốt video (phân bổ tự nhiên vào đầu, giữa và gần cuối/cuối video), giọng gần gũi như bác thợ già nói chuyện với bạn bè cùng sở thích:
-  + Đầu / Giữa video (đặt câu hỏi mở hoặc đố vui về món đồ đang chế):
-    * "How many of you fellas still have a drawer full of these lying around?"
-    * "Take a quick guess—what do you think we're lining this up for?"
-  + Gần cuối / Cuối video (mời bình luận hoặc đánh giá thành quả):
-    * "Be honest in the comments—would you give this shop trick a try on your own blades?"
-    * "Let me know down below if you've got an even better way to do this, boys!"
+- Đọc lướt toàn bộ ${totalItems} câu trước khi viết để hiểu trình tự thật của video (đầu video id 1 ➔ ${introEndId}, phần thân id ${bodyStartId} ➔ ${bodyEndId}, phần cuối id ${outroStartId} ➔ ${totalItems}).
+- Xóa lặp ở ranh giới chunk 90 giây: Nếu 2 câu liên tiếp trùng thao tác do cắt phân đoạn, câu sau tuyệt đối không bắt đầu lại hay giới thiệu lại vật liệu đó — chuyển thành lời tiếp nối, nhận xét ngắn hoặc cảm nhận tay.
+- Cầu nối chuyển cảnh (Phase-to-Phase Bridging): Khi video chuyển sang giai đoạn/bộ phận mới, câu đầu của giai đoạn mới phải giải thích tự nhiên mối liên hệ với phần vừa làm xong, để mọi thao tác phục vụ DUY NHẤT một mục tiêu chung.
+- Giữ cao trào đến cuối: Tuyệt đối không tuyên bố đã xong hay bắt đầu thử nghiệm ở giữa chừng khi phía sau vẫn còn thao tác. Chỉ đẩy cao trào kiểm tra thành quả ở đúng 2-3 câu cuối (từ id ${finalClimaxStartId} đến id ${totalItems}).
 
 ===================================================================
-5. QUY TẮC KỸ THUẬT BẤT DI BẤT DỊCH Ở BƯỚC 2
+5. QUY TẮC KỸ THUẬT BẮT BUỘC (KHÓA CỨNG ID & TIMESTAMP)
 ===================================================================
 1. KHOÁ CỨNG 100% SỐ LƯỢNG CÂU VÀ MÃ "id": Nhận mảng đầu vào có ${totalItems} câu thì BẮT BUỘC trả ra đúng ${totalItems} câu với "id" giữ nguyên tuyệt đối từ 1 đến ${totalItems} (không xóa câu, không gộp câu, không bỏ sót bất kỳ id nào).
-2. CÁC CÂU LIÊN TIẾP CÙNG MỘT CẢNH THAO TÁC DÀI: Tuyệt đối không lặp lại mô tả hành động đó — tận dụng các câu tiếp nối để kể tiếp câu chuyện, chia sẻ vì sao mẹo này hiệu quả, thả câu hỏi tương tác hoặc gieo Open Loop cho bước kế tiếp.
-3. ĐỘ DÀI CHUẨN CHO NGƯỜI LỚN TUỔI: Mỗi câu "text" ngắn gọn, súc tích, dễ đọc (khoảng 8 - 15 từ/câu) và viết bằng ngôn ngữ: ${targetLangNote}.
-4. ĐỊNH DẠNG ĐẦU RA: Chỉ trả về duy nhất mảng JSON hợp lệ theo cấu trúc: \`[{"id": 1, "text": "..."}, {"id": 2, "text": "..."}, ...]\`.
+2. CÁC CÂU LIÊN TIẾP CÙNG MỘT THAO TÁC DÀI: Không lặp lại mô tả thao tác đó — dùng các câu tiếp nối để chia sẻ cảm nhận, lý do làm vậy hoặc dẫn tự nhiên sang bước tiếp theo.
+3. ĐỊNH DẠNG ĐẦU RA: Chỉ trả về duy nhất mảng JSON hợp lệ theo cấu trúc: \`[{"id": 1, "text": "..."}, {"id": 2, "text": "..."}, ...]\`.
 
 MẢNG JSON ĐẦU VÀO (${totalItems} PHẦN TỬ):
 ${JSON.stringify(payloadForAI, null, 2)}`;
@@ -1969,7 +2009,8 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
                     }
                 ],
                 generationConfig: {
-                    temperature: 0.45,
+                    temperature: 0.95,
+                    topP: 0.95,
                     maxOutputTokens: 8192,
                     responseMimeType: "application/json"
                 }
