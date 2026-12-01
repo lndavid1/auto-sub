@@ -1907,6 +1907,8 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
         const bodyStartId = Math.min(totalItems, introEndId + 1);
         const bodyEndId = Math.max(bodyStartId, Math.round(totalItems * 0.85));
         const outroStartId = Math.min(totalItems, bodyEndId + 1);
+        const midStartId = Math.max(1, Math.round(totalItems * 0.15));
+        const midEndId = Math.max(midStartId, Math.round(totalItems * 0.75));
         const finalClimaxStartId = Math.max(1, totalItems - 2);
 
         const topicNote = (storyContext && storyContext.trim().length > 0)
@@ -1926,7 +1928,11 @@ Your assigned Story Angle for THIS video ONLY is:
 - Mood & Approach: ${selectedAngle.directive}
 
 Write like the genuine spoken words of a real 65+ American craftsman talking casually to himself in front of a camera in his garage—plain, grounded, unscripted, never like an infomercial host or clickbait announcer.
-You MUST obey the Strict Anti-Cliché Blacklist, eliminate 90-second chunk seams, bridge phases naturally, hide the final reveal early on, and keep 100% of the original JSON item count and "id" numbers locked.`;
+You MUST obey the Strict Anti-Cliché Blacklist, eliminate 90-second chunk seams, bridge phases naturally, and keep 100% of the original JSON item count and "id" numbers locked.
+Especially across the middle section of the video (15% to 75%, id ${midStartId} to id ${midEndId}), strictly enforce:
+1. Anti-Narration (Show, Don't Tell): Never narrate obvious hand actions the viewer can already see on screen for more than 2 consecutive cues—pivot to personal shop experience, light humor, or curiosity about the final outcome.
+2. Delayed Reveal: When an unusual component first appears in the first half, NEVER explain its mechanical function right away—only make a casual passing remark that it looks odd, saving the brief explanation until the component is actually assembled and put to work in the second half.
+3. Golden Ratio: Keep roughly 70% personal reflection/curiosity/shop perspective and at most 30% high-value technical tips (only when a real mistake is easy to make, never basic obvious steps).`;
 
         const unifierPrompt =
 `Bạn nhận được một mảng JSON gồm ${totalItems} câu phụ đề thô từ Bước 1 (đánh số "id" cố định từ 1 đến ${totalItems}) ghi nhận các hành động theo đúng trình tự thời gian từ đầu đến cuối video.
@@ -1949,17 +1955,22 @@ Ngôn ngữ đầu ra bắt buộc cho trường "text": ${targetLangNote}.
 - CẤM LẠM DỤNG DẤU GẠCH NGANG DÀI ("—"): Cả bài chỉ được dùng tối đa 3 đến 4 lần dấu "—". Hãy thay bằng dấu chấm (.), dấu phẩy (,) và ngắt thành các câu ngắn tự nhiên.
 
 ===================================================================
-3. VĂN NÓI CHÂN THỰC, GIẤU BÀI TỰ NHIÊN & TƯƠNG TÁC ĐỜI THƯỜNG
+3. VĂN NÓI CHÂN THỰC & 3 LUẬT TINH CHỈNH KHÚC GIỮA (15% - 75%, TỪ id ${midStartId} ĐẾN id ${midEndId})
 ===================================================================
 - Viết như lời nói miệng thật của một người thợ Mỹ ngoài 65 tuổi đang đứng làm việc và trò chuyện một mình trước máy quay: mộc mạc, gần gũi, đời thường, không phô trương, không giọng quảng cáo.
-- Tránh lặp lại cấu trúc khô khan [Động từ mệnh lệnh] + [giải thích]. Thay vào đó, hãy xen kẽ tự nhiên giữa:
-  + Lời tự sự ngôi thứ nhất (chia sẻ cảm nhận tay, suy nghĩ cá nhân, lý do mình làm theo cách này).
-  + Những câu nhận xét ngắn gọn, đời thường (4 đến 7 từ) xen giữa các câu dài hơn (tổng thể trung bình 8 đến 15 từ/câu, dễ đọc cho người lớn tuổi).
-  + Sự tò mò tinh tế & Giấu bài tự nhiên (No-Spoiler):
-    * Câu mở đầu (id 1) KHÔNG được nói toạc tên món đồ sắp chế tạo. Hãy đi vào vấn đề hoặc món đồ vụn trên tay theo đúng tâm trạng của Story Angle đã chọn.
-    * Khi lấy một vật liệu lạ ra, chỉ nói kiểu ngập ngừng tự nhiên như đang giữ một bí mật nhỏ với bạn bè, không dùng văn phong giật tít.
-    * Giữ tỷ lệ khoảng 70% kể chuyện xưởng & dẫn dắt tự nhiên + 30% mẹo kỹ thuật nhẹ nhàng đúng lúc thao tác rõ trên hình.
-  + Tương tác khán giả đời thường: Rải 2 đến 3 câu hỏi chuyện đời thường tự nhiên (tuyệt đối không viết theo mẫu cố định, không sáo rỗng) để khơi gợi người xem muốn bình luận chia sẻ cách làm riêng của họ.
+- Tránh lặp lại cấu trúc khô khan [Động từ mệnh lệnh] + [giải thích]. Xen kẽ tự nhiên giữa lời tự sự ngôi thứ nhất, câu nhận xét đời thường ngắn (4-7 từ) và 2-3 câu hỏi tương tác tự nhiên không theo mẫu cố định (trung bình 8-15 từ/câu, dễ đọc cho người lớn tuổi).
+- ÁP DỤNG NGHIÊM NGẶT 3 LUẬT SAU (ĐẶC BIỆT Ở KHÚC GIỮA id ${midStartId} ➔ id ${midEndId}):
+  1) LUẬT "KHÔNG TẢ LẠI CÁI MẮT ĐÃ THẤY" (Anti-Narration / Show, Don't Tell):
+     + Khán giả đang nhìn thấy rõ bàn tay đang kẹp gỗ, bóc băng keo, lau giẻ hay cắt phần thừa trên màn hình.
+     + CẤM viết các câu mô tả hiển nhiên (kiểu bóc lớp lót, cắt phần thừa, kẹp vào ê-tô, lau bằng giẻ) quá 2 lần liên tiếp.
+     + Ở các cảnh thao tác phụ/chuẩn bị (đánh rỉ, dán nhám, bắt ốc...), hãy chuyển lời thoại sang: chia sẻ kinh nghiệm thực tế (từng bỏ qua bước này trước đây và phải trả giá), bình luận hài hước nhẹ nhàng, hoặc nhắc lại sự tò mò về món đồ sắp hoàn thành.
+  2) LUẬT "GIỮ BÍ MẬT CƠ CHẾ ĐẾN PHÚT CHÓT" (Delayed Reveal):
+     + Câu mở đầu (id 1) KHÔNG được nói toạc tên món đồ sắp chế tạo.
+     + Khi một linh kiện lạ (bánh xe, băng keo, ống đồng, miếng gỗ vát...) lần đầu xuất hiện ở nửa đầu video, TUYỆT ĐỐI KHÔNG giải thích ngay công dụng kỹ thuật của nó (không nói trước rằng chi tiết này dùng để lướt trên bàn hay giữ góc mài).
+     + Chỉ nhận xét vu vơ một cách tự nhiên rằng trông nó có vẻ hơi lạ hoặc khác thường, để khán giả tự tò mò cho tới tận khoảnh khắc công cụ thực sự được lắp vào chạy thử ở nửa sau video mới giải thích ngắn gọn.
+  3) QUY TẮC "TỶ LỆ VÀNG" CHO TOÀN BÀI & KHÚC GIỮA:
+     + Giữ tỷ lệ toàn bài khoảng 70% tâm tình / gây tò mò / chia sẻ quan điểm cá nhân của người thợ và tối đa 30% mẹo hướng dẫn đắt giá.
+     + Phần 30% hướng dẫn CHỈ nói khi thực sự có lỗi kỹ thuật dễ mắc phải, tuyệt đối KHÔNG hướng dẫn những thao tác cơ bản ai cũng biết.
 
 ===================================================================
 4. ĐỒNG BỘ TOÀN CỤC, XÓA KHỚP NỐI CHUNK 90 GIÂY & CẦU NỐI GIAI ĐOẠN
