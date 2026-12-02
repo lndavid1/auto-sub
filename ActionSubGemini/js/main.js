@@ -134,11 +134,11 @@ GUIDELINES:
                 customLanguageInput.style.display = 'block';
             }
 
-            const savedPersona = localStorage.getItem('actionsub_persona_mode') || 'standard';
+            const savedPersona = localStorage.getItem('actionsub_persona_mode') || 'us_senior_diy';
             if (personaModeSelect) {
-                personaModeSelect.value = (savedPersona === 'us_senior_diy') ? 'us_senior_diy' : 'standard';
+                personaModeSelect.value = (savedPersona === 'standard') ? 'standard' : 'us_senior_diy';
             }
-            updatePersonaUI(personaModeSelect ? personaModeSelect.value : 'standard');
+            updatePersonaUI(personaModeSelect ? personaModeSelect.value : 'us_senior_diy');
 
             const savedStoryContext = localStorage.getItem('actionsub_story_context');
             if (savedStoryContext !== null && storyContextInput) {
