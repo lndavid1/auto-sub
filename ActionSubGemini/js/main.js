@@ -458,7 +458,7 @@ GUIDELINES:
             if (mode === 'us_senior_diy') {
                 systemPromptInput.value = US_SENIOR_DIY_SYSTEM_PROMPT;
                 saveSettings();
-                addLog("🛠️ Đã chọn phong cách Khán giả Nam 65+ Hoa Kỳ (DIY & Tool Sharpening).", "info");
+                addLog("🛠️ Đã chọn phong cách Creative Inventions.", "info");
             } else {
                 systemPromptInput.value = DEFAULT_SYSTEM_PROMPT;
                 saveSettings();
