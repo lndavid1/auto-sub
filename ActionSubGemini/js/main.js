@@ -245,7 +245,7 @@ GUIDELINES:
     function updatePersonaUI(mode) {
         if (!personaBadge) return;
         if (mode === 'us_senior_diy') {
-            personaBadge.textContent = 'US 65+ DIY';
+            personaBadge.textContent = 'Creative Inventions';
             personaBadge.classList.add('us-diy');
             if (personaGroup) personaGroup.classList.add('active-us-diy');
         } else {
