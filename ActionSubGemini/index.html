@@ -246,6 +246,63 @@
                         <button type="button" class="btn-log-action btn-clear" id="btnClearLog" title="Xoá sạch nhật ký">Xoá</button>
                     </div>
                 </div>
+
+                <!-- Live Progress Tracker (Pinned between Log Header & Scrollable Log Box) -->
+                <div class="live-tracker" id="liveTracker">
+                    <!-- Phần A: Thanh Trạng Thái & Bộ Đếm Công Việc -->
+                    <div class="tracker-status-section">
+                        <div class="tracker-top-row">
+                            <div class="tracker-active-wrap">
+                                <span class="tracker-dot idle" id="trackerDot"></span>
+                                <span class="tracker-active-text" id="trackerActiveTask">Sẵn sàng thực hiện quy trình</span>
+                            </div>
+                            <div class="tracker-right-controls">
+                                <span class="tracker-timer" id="trackerTimer" title="Thời gian đã trôi qua">⏱ 00:00</span>
+                                <button type="button" class="btn-tracker-toggle" id="btnToggleTracker" title="Thu gọn / Mở rộng Bảng Tiến Độ">▾</button>
+                            </div>
+                        </div>
+                        <div class="tracker-progress-track">
+                            <div class="tracker-progress-fill" id="trackerProgressFill"></div>
+                        </div>
+                        <div class="tracker-counters">
+                            <span class="tracker-counter-done">Đã xong: <strong id="trackerDoneCount">0 / 5</strong> công việc</span>
+                            <span class="tracker-counter-remain">Còn lại: <strong id="trackerRemainCount">5</strong> việc chưa hoàn thành</span>
+                        </div>
+                    </div>
+
+                    <!-- Phần B & C: Có thể thu gọn nhanh -->
+                    <div class="tracker-collapsible" id="trackerCollapsible">
+                        <!-- Phần B: Danh Sách 5 Chặng Chính -->
+                        <div class="tracker-stages" id="trackerStages">
+                            <div class="stage-pill pending" data-stage="proxy">
+                                <span class="stage-icon">○</span>
+                                <span class="stage-label">Xuất Proxy</span>
+                            </div>
+                            <div class="stage-pill pending" data-stage="segment">
+                                <span class="stage-icon">○</span>
+                                <span class="stage-label">Cắt đoạn</span>
+                            </div>
+                            <div class="stage-pill pending" data-stage="step1">
+                                <span class="stage-icon">○</span>
+                                <span class="stage-label">Bước 1: Quét AI</span>
+                            </div>
+                            <div class="stage-pill pending" data-stage="step2">
+                                <span class="stage-icon">○</span>
+                                <span class="stage-label">Bước 2: Biên tập</span>
+                            </div>
+                            <div class="stage-pill pending" data-stage="timeline">
+                                <span class="stage-icon">○</span>
+                                <span class="stage-label">Chèn Timeline</span>
+                            </div>
+                        </div>
+
+                        <!-- Phần C: Lưới Trạng Thái Từng Phân Đoạn -->
+                        <div class="tracker-chunks-wrap" id="trackerChunksWrap" style="display: none;">
+                            <div class="tracker-chunks-grid" id="trackerChunksGrid"></div>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="log-box" id="statusLog">
                     <div class="log-line dim">
                         <span class="log-time">--:--:--</span>
