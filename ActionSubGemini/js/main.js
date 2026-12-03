@@ -1869,6 +1869,17 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
             triedModelsInThisChunk.add(currentModel);
 
             try {
+                if (attempt === 0) {
+                    ProgressTracker.updateChunk(chunkIdx, 'running', '', {
+                        model: currentModel,
+                        statusText: `Đang quét với ${currentModel}`
+                    });
+                } else {
+                    ProgressTracker.updateChunk(chunkIdx, 'retrying', `Thử ${attempt + 1}`, {
+                        model: currentModel,
+                        statusText: `Đang thử lại lần ${attempt + 1} với ${currentModel}`
+                    });
+                }
                 addLog(`[Phân đoạn ${chunkIdx + 1}/${totalChunks}] Đang phân tích hành động với model "${currentModel}" (Lần ${attempt + 1}/${maxAttempts})...`, "info");
                 const resultSrt = await generateChunkContent(
                     fileUri, apiKey, systemInstruction, language, currentModel, durationSec, chunkIdx, totalChunks, storyContext
@@ -1886,6 +1897,10 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
                 if (attempt < maxAttempts - 1) {
                     const nextModel = candidates.find(m => !triedModelsInThisChunk.has(m)) || candidates[(attempt + 1) % candidates.length];
                     const waitSec = 2;
+                    ProgressTracker.updateChunk(chunkIdx, 'retrying', `Thử ${attempt + 2}`, {
+                        model: nextModel,
+                        statusText: `Lỗi ${currentModel}, chuyển sang ${nextModel}`
+                    });
                     addLog(`⚠️ [Phân đoạn ${chunkIdx + 1}/${totalChunks}] Model "${currentModel}" không hoạt động (${errMsg.substring(0, 140)}). Tự động chuyển sang model "${nextModel}" sau ${waitSec}s...`, "warning");
                     await sleep(waitSec * 1000);
                 }
