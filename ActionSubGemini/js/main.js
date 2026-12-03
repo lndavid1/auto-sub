@@ -2787,25 +2787,43 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
         if (!shouldChunk) {
             const measuredMasterDur = await getActualVideoDurationSec(masterVideoPath);
             const effectiveDuration = (measuredMasterDur && measuredMasterDur > 0) ? measuredMasterDur : totalDuration;
+            const singleRange = `00:00 ➔ ${formatSecondsToMMSS(effectiveDuration)}`;
+
+            ProgressTracker.completeStage('segment', 'Cắt 1 đoạn');
+            ProgressTracker.initChunks(1, [singleRange]);
+            ProgressTracker.startStage('step1', 'Đang chạy: Bước 1 - Quét AI (còn 1/1 phân đoạn)');
+            ProgressTracker.updateChunk(0, 'running', '', { model: activePrimary, statusText: 'Đang upload video' });
 
             addLog(`BƯỚC 1: Video dài ${effectiveDuration.toFixed(2)}s, gửi trực tiếp lên ${activePrimary}...`, "step");
-            const fallbackOptions = { sourcePath: masterVideoPath, startSec: 0, durationSec: effectiveDuration };
-            const { activeFile, uploadedFile } = await uploadAndActivateVideo(masterVideoPath, apiKey, fallbackOptions, tempFilesTracker);
-            uploadedFileResources.push(uploadedFile);
+            try {
+                const fallbackOptions = { sourcePath: masterVideoPath, startSec: 0, durationSec: effectiveDuration };
+                const { activeFile, uploadedFile } = await uploadAndActivateVideo(masterVideoPath, apiKey, fallbackOptions, tempFilesTracker);
+                uploadedFileResources.push(uploadedFile);
 
-            const srtResult = await generateChunkWithRetry(
-                activeFile.uri, apiKey, systemPrompt, selectedLanguage, modelCandidates, effectiveDuration, 0, 1, storyContextValue
-            );
-            deleteGeminiFile(uploadedFile.name, apiKey);
-            const normalizedSingle = normalizeChunkLocalTimecodes(srtResult, 0, effectiveDuration);
-            srtChunksResults.push({ chunkIndex: 0, srt: normalizedSingle });
+                const srtResult = await generateChunkWithRetry(
+                    activeFile.uri, apiKey, systemPrompt, selectedLanguage, modelCandidates, effectiveDuration, 0, 1, storyContextValue
+                );
+                deleteGeminiFile(uploadedFile.name, apiKey);
+                const normalizedSingle = normalizeChunkLocalTimecodes(srtResult, 0, effectiveDuration);
+                const singleCueCount = parseSrtBlocksStrict(normalizedSingle).length;
+                ProgressTracker.updateChunk(0, 'done', `${singleCueCount}c`, { statusText: `Hoàn tất (${singleCueCount} câu)` });
+                srtChunksResults.push({ chunkIndex: 0, srt: normalizedSingle });
+            } catch (singleErr) {
+                ProgressTracker.updateChunk(0, 'error', '', { statusText: singleErr.message });
+                throw singleErr;
+            }
         } else {
+            ProgressTracker.startStage('segment', 'Đang chạy: Cắt phân đoạn 90s chuẩn yuv420p...');
             const chunkItems = await segmentVideoIntoChunks(masterVideoPath, totalDuration, CHUNK_DURATION, tempFilesTracker);
             const totalChunks = chunkItems.length;
             const chunkOffsets = chunkItems.map(c => c.offsetSec);
+            const chunkRanges = chunkItems.map(c => `${formatSecondsToMMSS(c.offsetSec)} ➔ ${formatSecondsToMMSS(c.offsetSec + c.actualDurationSec)}`);
+
+            ProgressTracker.completeStage('segment', `Cắt ${totalChunks} đoạn`);
+            ProgressTracker.initChunks(totalChunks, chunkRanges);
+            ProgressTracker.startStage('step1', `Đang chạy: Bước 1 - Quét AI (còn ${totalChunks}/${totalChunks} phân đoạn)`);
 
             addLog(`BƯỚC 1: Gửi song song ${totalChunks} phân đoạn (Model ưu tiên: ${activePrimary}, tự động chuyển đổi sang ${modelCandidates.length - 1} model khác nếu lỗi)...`, "step");
-            setProgress(25);
 
             let completedChunksCount = 0;
             let abortWorkers = false;
@@ -2819,6 +2837,11 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
                 const sliceDur = (planDurationSec !== undefined) ? planDurationSec : actualDurationSec;
 
                 try {
+                    ProgressTracker.updateChunk(chunkIndex, 'running', '', {
+                        model: activePrimary,
+                        statusText: 'Đang chuẩn bị & upload phân đoạn'
+                    });
+
                     // Tự động phục hồi file phân đoạn nếu bị hệ thống/trình dọn rác xoá khỏi thư mục tạm trong lúc chờ các chunk trước
                     if (!fs.existsSync(chunkPath) || fs.statSync(chunkPath).size < 1024) {
                         addLog(`🔄 ${chunkLabel} Phát hiện file tạm bị thiếu, đang tự động cắt lại phân đoạn (${timeRangeStr})...`, "warning");
@@ -2846,8 +2869,9 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
                     const chunkCueCount = parseSrtBlocksStrict(shiftedSrt).length;
 
                     completedChunksCount++;
-                    const currentProgress = Math.floor(25 + (completedChunksCount / totalChunks) * 60);
-                    setProgress(currentProgress);
+                    ProgressTracker.updateChunk(chunkIndex, 'done', `${chunkCueCount}c`, {
+                        statusText: `Hoàn tất (${chunkCueCount} câu)`
+                    });
 
                     addLog(`✅ ${chunkLabel} Hoàn tất ${timeRangeStr}: ${chunkCueCount} câu phụ đề (${completedChunksCount}/${totalChunks})`, "success");
 
@@ -2857,6 +2881,7 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
                     };
                 } catch (err) {
                     abortWorkers = true;
+                    ProgressTracker.updateChunk(chunkIndex, 'error', '', { statusText: err.message });
                     addLog(`❌ ${chunkLabel} Thất bại: ${err.message}`, "error");
                     throw err;
                 }
@@ -2886,7 +2911,10 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
         srtChunksResults.sort((a, b) => a.chunkIndex - b.chunkIndex);
         const orderedSrtList = srtChunksResults.map(r => r.srt);
 
-        return mergeSrtChunks(orderedSrtList);
+        const mergedSrt = mergeSrtChunks(orderedSrtList);
+        const totalStep1Cues = parseSrtBlocksStrict(mergedSrt).length;
+        ProgressTracker.completeStage('step1', `Bước 1 (${totalStep1Cues} câu)`);
+        return mergedSrt;
     }
 
     // ==========================================
