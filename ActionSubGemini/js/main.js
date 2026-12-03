@@ -347,6 +347,9 @@ GUIDELINES:
             logProgressBadge.style.display = 'inline-block';
             logProgressBadge.textContent = isIndeterminate ? 'Đang xử lý...' : `${clamped}%`;
         }
+        if (trackerProgressFill && !isIndeterminate) {
+            trackerProgressFill.style.width = `${clamped}%`;
+        }
         if (isIndeterminate) {
             progressBarInner.classList.add('indeterminate');
         } else {
@@ -359,10 +362,266 @@ GUIDELINES:
         progressBarContainer.style.display = 'none';
         progressBarInner.classList.remove('indeterminate');
         progressBarInner.style.width = '0%';
-        if (logProgressBadge) {
-            logProgressBadge.style.display = 'none';
-            logProgressBadge.textContent = '0%';
+    }
+
+    // ==========================================
+    // LIVE PROGRESS TRACKER (BẢNG THEO DÕI TIẾN ĐỘ TRỰC QUAN)
+    // ==========================================
+    const ProgressTracker = (() => {
+        const DEFAULT_STAGE_LABELS = {
+            proxy: 'Xuất Proxy',
+            segment: 'Cắt đoạn',
+            step1: 'Bước 1: Quét AI',
+            step2: 'Bước 2: Biên tập',
+            timeline: 'Chèn Timeline'
+        };
+
+        let timerInterval = null;
+        let startTimeMs = 0;
+        let currentStageKey = null;
+        let nonChunkStagesDone = new Set(); // proxy, segment, step2, timeline
+        let totalChunks = 0;
+        let chunksState = []; // [{ range, status, detail, model, statusText }]
+        let isFinished = false;
+
+        function stopTimer() {
+            if (timerInterval) {
+                clearInterval(timerInterval);
+                timerInterval = null;
+            }
         }
+
+        function startTimer() {
+            stopTimer();
+            startTimeMs = Date.now();
+            if (trackerTimer) trackerTimer.textContent = '⏱ 00:00';
+            timerInterval = setInterval(() => {
+                if (!trackerTimer) return;
+                const elapsedSec = Math.floor((Date.now() - startTimeMs) / 1000);
+                trackerTimer.textContent = `⏱ ${formatSecondsToMMSS(elapsedSec)}`;
+            }, 1000);
+        }
+
+        function setDotState(state) {
+            if (!trackerDot) return;
+            trackerDot.className = `tracker-dot ${state}`;
+        }
+
+        function getStageEl(stageKey) {
+            if (!trackerStages) return null;
+            return trackerStages.querySelector(`.stage-pill[data-stage="${stageKey}"]`);
+        }
+
+        function setStageVisual(stageKey, status, labelText) {
+            const el = getStageEl(stageKey);
+            if (!el) return;
+            el.className = `stage-pill ${status}`;
+            const iconEl = el.querySelector('.stage-icon');
+            const labelEl = el.querySelector('.stage-label');
+            if (iconEl) {
+                if (status === 'running') iconEl.textContent = '🔄';
+                else if (status === 'done') iconEl.textContent = '✅';
+                else if (status === 'error') iconEl.textContent = '❌';
+                else iconEl.textContent = '○';
+            }
+            if (labelEl) {
+                labelEl.textContent = labelText || DEFAULT_STAGE_LABELS[stageKey] || stageKey;
+            }
+        }
+
+        function recalculateCountersAndPercent() {
+            const chunkUnitsTotal = totalChunks > 0 ? totalChunks : 1;
+            const totalUnits = chunkUnitsTotal + 4; // 1 Proxy + 1 Segment + N Chunks + 1 Step2 + 1 Timeline
+            const doneChunks = chunksState.filter(c => c.status === 'done').length;
+            const doneUnits = Math.min(totalUnits, nonChunkStagesDone.size + doneChunks);
+            const remainUnits = Math.max(0, totalUnits - doneUnits);
+            const pct = totalUnits > 0 ? Math.round((doneUnits / totalUnits) * 100) : 0;
+
+            if (trackerDoneCount) trackerDoneCount.textContent = `${doneUnits} / ${totalUnits}`;
+            if (trackerRemainCount) trackerRemainCount.textContent = `${remainUnits}`;
+
+            if (!isFinished) {
+                if (trackerProgressFill) {
+                    trackerProgressFill.classList.remove('error');
+                    trackerProgressFill.style.width = `${pct}%`;
+                }
+                if (logProgressBadge) {
+                    logProgressBadge.style.display = 'inline-block';
+                    logProgressBadge.textContent = `${pct}%`;
+                }
+                if (progressBarContainer && progressBarInner) {
+                    progressBarContainer.style.display = 'block';
+                    progressBarInner.classList.remove('indeterminate');
+                    progressBarInner.style.width = `${pct}%`;
+                }
+            }
+
+            return { doneUnits, totalUnits, remainUnits, doneChunks, pct };
+        }
+
+        function renderChunkPill(index) {
+            if (!trackerChunksGrid) return;
+            const pill = trackerChunksGrid.querySelector(`.chunk-pill[data-chunk="${index}"]`);
+            const c = chunksState[index];
+            if (!pill || !c) return;
+
+            pill.className = `chunk-pill ${c.status}`;
+            const num = index + 1;
+            if (c.status === 'running') {
+                pill.textContent = `#${num} 🔄`;
+            } else if (c.status === 'retrying') {
+                pill.textContent = `#${num} ⚠️ ${c.detail || 'Thử lại'}`;
+            } else if (c.status === 'done') {
+                pill.textContent = `#${num} ✅ ${c.detail || ''}`.trim();
+            } else if (c.status === 'error') {
+                pill.textContent = `#${num} ❌`;
+            } else {
+                pill.textContent = `#${num} ○`;
+            }
+
+            const tooltipParts = [`Phân đoạn #${num}`];
+            if (c.range) tooltipParts.push(`Khung giờ: ${c.range}`);
+            if (c.model) tooltipParts.push(`Model: ${c.model}`);
+            if (c.statusText) tooltipParts.push(`Trạng thái: ${c.statusText}`);
+            pill.title = tooltipParts.join(' | ');
+        }
+
+        return {
+            reset() {
+                isFinished = false;
+                currentStageKey = null;
+                nonChunkStagesDone = new Set();
+                totalChunks = 0;
+                chunksState = [];
+
+                Object.keys(DEFAULT_STAGE_LABELS).forEach(key => {
+                    setStageVisual(key, 'pending', DEFAULT_STAGE_LABELS[key]);
+                });
+
+                if (trackerChunksGrid) trackerChunksGrid.innerHTML = '';
+                if (trackerChunksWrap) trackerChunksWrap.style.display = 'none';
+                if (trackerProgressFill) {
+                    trackerProgressFill.classList.remove('error');
+                    trackerProgressFill.style.width = '0%';
+                }
+                if (trackerActiveTask) trackerActiveTask.textContent = 'Đang khởi tạo phiên xử lý...';
+                setDotState('running');
+                startTimer();
+                recalculateCountersAndPercent();
+            },
+
+            startStage(stageKey, activeLabel) {
+                currentStageKey = stageKey;
+                setDotState('running');
+                if (trackerActiveTask && activeLabel) {
+                    trackerActiveTask.textContent = activeLabel;
+                }
+                setStageVisual(stageKey, 'running', DEFAULT_STAGE_LABELS[stageKey]);
+                recalculateCountersAndPercent();
+            },
+
+            completeStage(stageKey, summaryText) {
+                if (stageKey !== 'step1') {
+                    nonChunkStagesDone.add(stageKey);
+                }
+                setStageVisual(stageKey, 'done', summaryText || DEFAULT_STAGE_LABELS[stageKey]);
+                recalculateCountersAndPercent();
+            },
+
+            initChunks(count, chunkRanges = []) {
+                totalChunks = Math.max(1, Number(count) || 1);
+                chunksState = Array.from({ length: totalChunks }, (_, idx) => ({
+                    range: chunkRanges[idx] || '',
+                    status: 'pending',
+                    detail: '',
+                    model: '',
+                    statusText: 'Đang chờ đến lượt'
+                }));
+
+                if (trackerChunksGrid) {
+                    trackerChunksGrid.innerHTML = '';
+                    for (let i = 0; i < totalChunks; i++) {
+                        const pill = document.createElement('span');
+                        pill.className = 'chunk-pill pending';
+                        pill.setAttribute('data-chunk', String(i));
+                        trackerChunksGrid.appendChild(pill);
+                        renderChunkPill(i);
+                    }
+                }
+                if (trackerChunksWrap) {
+                    trackerChunksWrap.style.display = 'block';
+                }
+                recalculateCountersAndPercent();
+            },
+
+            updateChunk(index, status, detailText = '', extraMeta = {}) {
+                if (index < 0 || index >= chunksState.length) return;
+                const c = chunksState[index];
+                c.status = status;
+                if (detailText !== undefined && detailText !== null) c.detail = detailText;
+                if (extraMeta && extraMeta.model) c.model = extraMeta.model;
+                if (extraMeta && extraMeta.statusText) c.statusText = extraMeta.statusText;
+                else if (status === 'running') c.statusText = 'Đang quét AI';
+                else if (status === 'retrying') c.statusText = `Đang thử lại (${detailText || 'đổi model'})`;
+                else if (status === 'done') c.statusText = `Hoàn tất (${detailText || 'xong'})`;
+                else if (status === 'error') c.statusText = 'Gặp lỗi khi quét';
+
+                renderChunkPill(index);
+
+                const { doneChunks } = recalculateCountersAndPercent();
+                const remainingChunks = Math.max(0, totalChunks - doneChunks);
+
+                if (status !== 'error') {
+                    setStageVisual('step1', 'running', `Bước 1: Quét AI (${doneChunks}/${totalChunks})`);
+                    if (trackerActiveTask) {
+                        trackerActiveTask.textContent = remainingChunks > 0
+                            ? `Đang chạy: Bước 1 - Quét AI (còn ${remainingChunks}/${totalChunks} phân đoạn)`
+                            : `Đang tổng hợp kết quả Bước 1 (${totalChunks}/${totalChunks} phân đoạn)...`;
+                    }
+                }
+            },
+
+            finishAll(success, message) {
+                isFinished = true;
+                stopTimer();
+
+                if (success) {
+                    setDotState('success');
+                    const chunkUnitsTotal = totalChunks > 0 ? totalChunks : 1;
+                    const totalUnits = chunkUnitsTotal + 4;
+                    if (trackerDoneCount) trackerDoneCount.textContent = `${totalUnits} / ${totalUnits}`;
+                    if (trackerRemainCount) trackerRemainCount.textContent = '0';
+                    if (trackerProgressFill) {
+                        trackerProgressFill.classList.remove('error');
+                        trackerProgressFill.style.width = '100%';
+                    }
+                    if (logProgressBadge) {
+                        logProgressBadge.style.display = 'inline-block';
+                        logProgressBadge.textContent = '100%';
+                    }
+                    if (trackerActiveTask) {
+                        trackerActiveTask.textContent = message || 'Hoàn tất toàn bộ quy trình!';
+                    }
+                } else {
+                    setDotState('error');
+                    if (currentStageKey) {
+                        setStageVisual(currentStageKey, 'error', `${DEFAULT_STAGE_LABELS[currentStageKey]} (Lỗi)`);
+                    }
+                    if (trackerProgressFill) {
+                        trackerProgressFill.classList.add('error');
+                    }
+                    if (trackerActiveTask) {
+                        trackerActiveTask.textContent = message || 'Quy trình bị dừng do gặp lỗi';
+                    }
+                }
+            }
+        };
+    })();
+
+    if (btnToggleTracker && liveTracker) {
+        btnToggleTracker.addEventListener('click', () => {
+            liveTracker.classList.toggle('collapsed');
+        });
     }
 
     function setProcessingState(active, buttonText = "⚡ Phân Tích Hành Vi & Tạo SRT") {
