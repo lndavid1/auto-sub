@@ -588,14 +588,301 @@ textarea {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    height: 185px;
-    min-height: 140px;
+    height: 270px;
+    min-height: 185px;
     box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
     transition: height 0.2s ease;
 }
 
 .log-panel.expanded {
-    height: 330px;
+    height: 430px;
+}
+
+/* =====================================================
+   LIVE PROGRESS TRACKER (COMPACT ~110px-130px DASHBOARD)
+   ===================================================== */
+.live-tracker {
+    background: linear-gradient(180deg, #1a1e24 0%, #15181d 100%);
+    border: 1px solid #2d3440;
+    border-radius: 6px;
+    padding: 7px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.live-tracker.collapsed .tracker-collapsible {
+    display: none;
+}
+
+.live-tracker.collapsed .btn-tracker-toggle {
+    transform: rotate(-90deg);
+}
+
+.tracker-status-section {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.tracker-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.tracker-active-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+}
+
+.tracker-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background-color: #5b6575;
+}
+
+.tracker-dot.idle {
+    background-color: #6b7688;
+}
+
+.tracker-dot.running {
+    background-color: #3895ff;
+    box-shadow: 0 0 8px rgba(56, 149, 255, 0.95);
+    animation: pulseDot 1.1s infinite ease-in-out;
+}
+
+.tracker-dot.success {
+    background-color: #2ecc71;
+    box-shadow: 0 0 8px rgba(46, 204, 113, 0.85);
+}
+
+.tracker-dot.error {
+    background-color: #ff5263;
+    box-shadow: 0 0 8px rgba(255, 82, 99, 0.9);
+}
+
+.tracker-active-text {
+    font-size: 11px;
+    font-weight: 600;
+    color: #e6edf7;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tracker-right-controls {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.tracker-timer {
+    font-family: var(--mono-font);
+    font-size: 10px;
+    font-weight: 600;
+    color: #93c5fd;
+    background: rgba(56, 149, 255, 0.12);
+    border: 1px solid rgba(56, 149, 255, 0.28);
+    padding: 1px 6px;
+    border-radius: 4px;
+}
+
+.btn-tracker-toggle {
+    background: #20252e;
+    border: 1px solid #323a47;
+    color: #9ba7b8;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 10px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.btn-tracker-toggle:hover {
+    background: #2c3340;
+    color: #ffffff;
+}
+
+.tracker-progress-track {
+    width: 100%;
+    height: 5px;
+    background-color: #0e1013;
+    border: 1px solid #272d37;
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.tracker-progress-fill {
+    width: 0%;
+    height: 100%;
+    background: linear-gradient(90deg, #1473e6, #00c6ff, #2ecc71);
+    border-radius: 999px;
+    transition: width 0.28s ease;
+}
+
+.tracker-progress-fill.error {
+    background: linear-gradient(90deg, #d73a49, #ff6b7a);
+}
+
+.tracker-counters {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    color: #8f9cad;
+}
+
+.tracker-counters strong {
+    color: #dce5f2;
+    font-weight: 700;
+}
+
+.tracker-counter-done strong {
+    color: #69f0ae;
+}
+
+.tracker-counter-remain strong {
+    color: #ffd07b;
+}
+
+.tracker-collapsible {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+/* Phần B: Stage Checklist (5 Chặng Chính) */
+.tracker-stages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.stage-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    border: 1px solid #2b313c;
+    background-color: #16191f;
+    color: #778396;
+    transition: all 0.18s ease;
+}
+
+.stage-pill .stage-icon {
+    font-size: 10px;
+    line-height: 1;
+    display: inline-block;
+}
+
+.stage-pill.pending {
+    color: #737f92;
+    border-color: #292f3a;
+    background-color: rgba(255, 255, 255, 0.02);
+}
+
+.stage-pill.running {
+    color: #8ac4ff;
+    border-color: #3895ff;
+    background-color: rgba(20, 115, 230, 0.18);
+    box-shadow: 0 0 6px rgba(56, 149, 255, 0.28);
+}
+
+.stage-pill.running .stage-icon {
+    animation: spin 1.1s linear infinite;
+}
+
+.stage-pill.done {
+    color: #7cf2b0;
+    border-color: rgba(46, 204, 113, 0.45);
+    background-color: rgba(46, 204, 113, 0.12);
+}
+
+.stage-pill.error {
+    color: #ff9aa4;
+    border-color: rgba(255, 82, 99, 0.55);
+    background-color: rgba(255, 82, 99, 0.15);
+}
+
+/* Phần C: Chunk Status Pills */
+.tracker-chunks-wrap {
+    padding-top: 4px;
+    border-top: 1px dashed #29303b;
+}
+
+.tracker-chunks-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.chunk-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-family: var(--mono-font);
+    font-size: 9.5px;
+    font-weight: 700;
+    border: 1px solid #2b313c;
+    background-color: #181c22;
+    color: #7c8799;
+    cursor: default;
+    transition: all 0.18s ease;
+}
+
+.chunk-pill.pending {
+    color: #788496;
+    background-color: #171b21;
+    border-color: #2c323e;
+}
+
+.chunk-pill.running {
+    color: #8cc6ff;
+    background-color: rgba(20, 115, 230, 0.22);
+    border-color: #3895ff;
+    animation: chunkPulse 1.3s infinite ease-in-out;
+}
+
+.chunk-pill.retrying {
+    color: #ffd07b;
+    background-color: rgba(245, 166, 35, 0.2);
+    border-color: rgba(245, 166, 35, 0.6);
+}
+
+.chunk-pill.done {
+    color: #7cf2b0;
+    background-color: rgba(46, 204, 113, 0.15);
+    border-color: rgba(46, 204, 113, 0.45);
+}
+
+.chunk-pill.error {
+    color: #ff9aa4;
+    background-color: rgba(255, 82, 99, 0.2);
+    border-color: rgba(255, 82, 99, 0.6);
+}
+
+@keyframes chunkPulse {
+    0%, 100% { box-shadow: 0 0 0 rgba(56, 149, 255, 0.0); }
+    50% { box-shadow: 0 0 7px rgba(56, 149, 255, 0.55); }
 }
 
 .log-header {
