@@ -95,6 +95,17 @@ GUIDELINES:
     const logStatusDot = document.getElementById('logStatusDot');
     const logCountBadge = document.getElementById('logCountBadge');
     const logProgressBadge = document.getElementById('logProgressBadge');
+    const liveTracker = document.getElementById('liveTracker');
+    const trackerDot = document.getElementById('trackerDot');
+    const trackerActiveTask = document.getElementById('trackerActiveTask');
+    const trackerTimer = document.getElementById('trackerTimer');
+    const btnToggleTracker = document.getElementById('btnToggleTracker');
+    const trackerProgressFill = document.getElementById('trackerProgressFill');
+    const trackerDoneCount = document.getElementById('trackerDoneCount');
+    const trackerRemainCount = document.getElementById('trackerRemainCount');
+    const trackerStages = document.getElementById('trackerStages');
+    const trackerChunksWrap = document.getElementById('trackerChunksWrap');
+    const trackerChunksGrid = document.getElementById('trackerChunksGrid');
     const statusLog = document.getElementById('statusLog');
     const btnCopyLog = document.getElementById('btnCopyLog');
     const btnExpandLog = document.getElementById('btnExpandLog');
