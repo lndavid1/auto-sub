@@ -2954,6 +2954,7 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
         saveSettings();
         setProcessingState(true, "Đang xử lý...");
         clearLog();
+        ProgressTracker.reset();
 
         const tempFilesTracker = [];
         const uploadedFileResources = [];
@@ -2962,6 +2963,8 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
             // ----------------------------------------------------
             // BƯỚC 1: Chuẩn bị video chuẩn thời gian -> Tách phân đoạn -> AI quan sát hành động thực tế
             // ----------------------------------------------------
+            const proxyStartMs = Date.now();
+            ProgressTracker.startStage('proxy', 'Đang chạy: Xuất Proxy & nén video bằng FFmpeg...');
             addLog("BƯỚC 1/2: Kiểm tra Sequence & chuẩn bị video chuẩn thời gian...", "step");
             const clipInfo = await callExtendScript('getSelectedClipInfo()');
 
@@ -2980,6 +2983,9 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
             addLog(`Sequence: "${clipInfo.sequenceName || clipInfo.name}" | Tổng thời lượng: ${formatSecondsToMMSS(totalDuration)}`, "info");
 
             const masterVideoPath = await prepareMasterVideoForAI(clips, useFfmpeg, tempFilesTracker, clipInfo);
+            const proxyElapsedSec = Math.max(1, Math.round((Date.now() - proxyStartMs) / 1000));
+            ProgressTracker.completeStage('proxy', `Xuất Proxy (${proxyElapsedSec}s)`);
+
             const effectiveTotalDuration = Number(clipInfo.verifiedMasterDurationSec) || totalDuration;
             const effectiveTimelineInsertStartSec = clipInfo.renderedViaPremiereDirect ? 0 : firstClipStartSeconds;
 
@@ -2993,7 +2999,8 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
             // ----------------------------------------------------
             // BƯỚC 2: Biên tập nối mạch truyện xuyên suốt (Khoá cứng Timestamp) -> Xuất Sub (.SRT) lên Timeline
             // ----------------------------------------------------
-            setProgress(88);
+            const step1CueCount = parseSrtBlocksStrict(rawSrt).length;
+            ProgressTracker.startStage('step2', `Đang chạy: Bước 2 - Biên tập mạch truyện (${step1CueCount} câu)...`);
             const refinedSrt = await unifyAndRefineStoryline(
                 rawSrt, currentPersona, storyContextValue, selectedLanguage, apiKey, modelCandidates
             );
@@ -3002,10 +3009,11 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
             const finalSrt = formatSubtitleText(refinedSrt, styleOptions.maxChars, colorTag);
 
             const finalCuesCount = parseSrtBlocksStrict(finalSrt).length;
+            ProgressTracker.completeStage('step2', `Bước 2 (${finalCuesCount} câu)`);
             addLog(`✅ Hoàn tất Bước 2: Đã biên tập mạch truyện liền mạch cho ${finalCuesCount} câu phụ đề (giữ nguyên 100% mốc thời gian gốc).`, "success");
 
             // Lưu thành file .srt mới (kèm timestamp ở tên file để chống cache của Premiere)
-            setProgress(95);
+            ProgressTracker.startStage('timeline', 'Đang chạy: Lưu file SRT & Chèn lên Timeline...');
             const originalMediaPath = clips[0].mediaPath;
             const originalDir = path.dirname(originalMediaPath);
             const baseName = clipInfo.sequenceName
@@ -3045,9 +3053,12 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
                 addLog("Chế độ tự động chèn Timeline đang tắt. Bạn có thể kéo file .srt vào Premiere thủ công.", "info");
             }
 
+            ProgressTracker.completeStage('timeline', shouldAutoInsert ? 'Chèn Timeline' : 'Đã lưu SRT');
+            ProgressTracker.finishAll(true, `Hoàn tất toàn bộ (${finalCuesCount} câu phụ đề)!`);
             setProgress(100);
         } catch (err) {
             console.error("Workflow error:", err);
+            ProgressTracker.finishAll(false, `Lỗi: ${err.message}`);
             addLog(`❌ LỖI: ${err.message}`, "error");
         } finally {
             for (const resFile of uploadedFileResources) {
