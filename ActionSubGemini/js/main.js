@@ -2104,34 +2104,29 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
     // ==========================================
     const STORY_ANGLES = [
         {
-            id: 'thrifty_realist',
-            name: 'The Thrifty Realist (Thực dụng & Tiết kiệm)',
-            directive: 'You are mildly grumbling about how overpriced new store-bought tools and gadgets have gotten lately. You are determined to repurpose scrap parts and old hardware from around the shop to get the job done for free and save your money.'
+            id: 'proven_shop_secret',
+            name: 'The Proven Shop Secret (Bí quyết nhà nghề đã kiểm chứng)',
+            directive: 'Speak with the quiet, rock-steady confidence of a seasoned craftsman sharing a little-known shop secret you have relied on for years—a proven trick that fixes an annoying headache cleanly and permanently in no time.'
         },
         {
-            id: 'skeptical_experimenter',
-            name: 'The Skeptical Experimenter (Nửa tin nửa ngờ)',
-            directive: 'At first, you openly admit this idea looks a little odd or cobbled together. You invite the viewer to stick around and test it out with you step by step to see if it actually holds up in the end.'
+            id: 'practical_problem_solver',
+            name: 'The Practical Problem-Solver (Thực tế & Tiết kiệm)',
+            directive: 'Get straight to solving the problem for good using a few everyday items already on hand. You know for a fact this simple setup saves dozens of dollars and outperforms overpriced store-bought gadgets.'
         },
         {
-            id: 'quiet_saturday_chat',
-            name: 'The Quiet Saturday Chat (Trò chuyện nhẹ nhàng)',
-            directive: 'Your tone is calm, unhurried, and relaxed—like two neighbors standing beside a workbench on a quiet Saturday afternoon. Take your time, speak plainly, and enjoy the process without any hype or rush.'
+            id: 'easy_on_the_hands_master',
+            name: 'The Easy-On-The-Hands Master (Nhẹ nhàng & Chuẩn xác)',
+            directive: 'Confidently demonstrate a smart, proven method that goes easy on your hands and wrists, cuts out wasted effort, and delivers cleaner accuracy than fighting it freehand.'
         },
         {
-            id: 'honest_confession',
-            name: 'The Honest Confession (Tự trào chuyện cũ)',
-            directive: 'Candidly share that for years you used to ruin or toss out pieces like this, until you finally stumbled onto a much simpler approach. Keep it humble, self-deprecating, and grounded.'
+            id: 'calm_weekend_craftsman',
+            name: 'The Calm Weekend Craftsman (Điềm đạm & Thư thái)',
+            directive: 'Keep your pace unhurried, steady, and grounded—sharing a neat, tidy, thoroughly proven solution for a relaxed weekend afternoon in the workshop, without any hype or doubt.'
         },
         {
-            id: 'lazy_smart_craftsman',
-            name: 'The Lazy-Smart Craftsman (Mẹo nhàn tay)',
-            directive: 'Focus on saving elbow grease and working smarter instead of harder. Emphasize how this simple shop approach saves your hands and wrists while still giving a cleaner result than the tiring traditional way.'
-        },
-        {
-            id: 'pure_curiosity_builder',
-            name: 'The Pure Curiosity Builder (Bí mật từng mảnh ghép)',
-            directive: 'Guide the viewer quietly through seemingly unrelated scrap pieces one by one, keeping their true combined purpose under wraps until the moment the pieces finally come together.'
+            id: 'clever_salvage_pro',
+            name: 'The Clever Salvage Pro (Tận dụng phế liệu thông minh)',
+            directive: 'Enthusiastically show how a few scraps most folks would toss out can, with the right proven trick, solve a tough workshop problem cleanly and completely.'
         }
     ];
 
@@ -2157,7 +2152,7 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
      * - Chuẩn hoá & nội suy toàn bộ timestamp qua sanitizeAndInterpolateTimestamps(segments)
      *   để đảm bảo 100% tăng dần tuyệt đối (start[i] >= end[i-1]).
      * - Tự động xoay góc kể chuyện ngẫu nhiên (STORY_ANGLES) tránh lặp lại lần chạy trước.
-     * - Áp dụng Anti-Cliché Blacklist, văn nói mộc mạc tự nhiên và temperature: 0.95 / topP: 0.95.
+     * - Áp dụng Anti-Cliché Blacklist, tâm thế người thợ tự tin nắm chắc bí quyết và temperature: 0.9 / topP: 0.95.
      * - Ghép phần "text" đã biên tập vào đúng "time" đã chuẩn hoá theo từng "id" (khoá cứng 100% ID & timestamp).
      */
     async function unifyAndRefineStoryline(rawSrt, personaMode, storyContext, language, apiKey, modelCandidatesInput = ['gemini-3.8-flash']) {
@@ -2212,15 +2207,23 @@ Your assigned Story Angle for THIS video ONLY is:
 - Angle: ${selectedAngle.name}
 - Mood & Approach: ${selectedAngle.directive}
 
-Write like the genuine spoken words of a real 65+ American craftsman talking casually to himself in front of a camera in his garage—plain, grounded, unscripted, never like an infomercial host or clickbait announcer.
-You MUST obey the Strict Anti-Cliché Blacklist, eliminate 90-second chunk seams, bridge phases naturally, and keep 100% of the original JSON item count and "id" numbers locked.
+Core Mindset — Confident Master Craftsman (ZERO Self-Doubt):
+- You are a seasoned craftsman who KNOWS 100% FOR A FACT that this proven shop trick works brilliantly. You are NOT experimenting, guessing, or hoping it works.
+- NEVER use self-doubting or trial-and-error phrasing such as: "maybe we can", "I'm going to try", "see if this actually works", "see if it has any merit", "see if this holds water", "see if it makes sense", "see if it delivers", "experiment", or "crazy idea".
+- Write like the genuine spoken words of a real 65+ American craftsman talking casually and confidently in front of a camera in his garage—plain, grounded, unscripted, never like an infomercial host or clickbait announcer.
+- You MUST obey the Strict Anti-Cliché & Greeting Blacklist (including NEVER saying "neighbor", "Well, hello there neighbor", or "Morning, neighbor"), eliminate 90-second chunk seams, bridge phases naturally, and keep 100% of the original JSON item count and "id" numbers locked.
+
 Mandatory Opening & Closing Framing:
-- Cue #1 (id = 1): Must begin with a warm, down-to-earth neighborly greeting flowing directly into a curiosity hook about the scrap item or shop problem—never a cliché YouTube intro.
+- Opening Formula (Cue #1 & Cue #2 — id = 1, 2):
+  1. Start with a warm, natural, varied greeting (NEVER passive rambling like "today I'm going to try making something...", NEVER side-track grumbling before getting to the point, and NEVER "neighbor" or cliché YouTube intros).
+  2. Hit the exact pain point/problem shown on screen right away (dull blade, slipping drill bit, awkward cut, etc.) and make a confident, plain-spoken promise that today you will show a simple trick that solves this problem for good, once and for all (phrase it fresh and naturally every video—never copy-paste a canned template).
+  3. Still keep the exact mechanism/jig name secret in Cues #1–#2: promise the decisive result while holding back the exact "how" to build curiosity.
 - Final Cue (id = ${totalItems}): Must end with a warm, unhurried craftsman sign-off (thanking viewers for stopping by, wishing them a good day at home/in the shop, and seeing them next time) kept concise to fit its original timestamp.
 - Channel Name "Creative Inventions": Weave the exact name "Creative Inventions" organically into EITHER Cue #1 OR the Final Cue (varying placement across videos so it never feels formulaic; if omitted in Cue #1, it MUST appear smoothly in the Final Cue).
+
 Especially across the middle section of the video (15% to 75%, id ${midStartId} to id ${midEndId}), strictly enforce:
-1. Anti-Narration (Show, Don't Tell): Never narrate obvious hand actions the viewer can already see on screen for more than 2 consecutive cues—pivot to personal shop experience, light humor, or curiosity about the final outcome.
-2. Delayed Reveal: When an unusual component first appears in the first half, NEVER explain its mechanical function right away—only make a casual passing remark that it looks odd, saving the brief explanation until the component is actually assembled and put to work in the second half.
+1. Anti-Narration (Show, Don't Tell): Never narrate obvious hand actions the viewer can already see on screen for more than 2 consecutive cues—pivot to personal shop experience, light humor, or confident anticipation of the payoff.
+2. Confident Delayed Reveal: You KNOW 100% why every piece is there and that it works—you are simply keeping the clever mechanism under wraps on purpose so the viewer enjoys the reveal when all the pieces click together. When an unusual component first appears in the first half, NEVER explain its mechanical function right away and NEVER act confused or skeptical about it; just drop a knowing, casual tease and save the brief explanation until the component is assembled and put to work in the second half.
 3. Golden Ratio: Keep roughly 70% personal reflection/curiosity/shop perspective and at most 30% high-value technical tips (only when a real mistake is easy to make, never basic obvious steps).`;
 
         const unifierPrompt =
@@ -2229,26 +2232,33 @@ ${topicNote}
 Ngôn ngữ đầu ra bắt buộc cho trường "text": ${targetLangNote}.
 
 ===================================================================
-1. GÓC KỂ CHUYỆN ĐƯỢC CHỈ ĐỊNH CHO VIDEO NÀY (STORY ANGLE)
+1. GÓC KỂ CHUYỆN & TÂM THẾ NGƯỜI THỢ TỰ TIN CHO VIDEO NÀY (STORY ANGLE)
 ===================================================================
 - Phong cách bắt buộc: ${selectedAngle.name}
 - Tâm trạng & cách tiếp cận: ${selectedAngle.directive}
-- Hãy giữ xuyên suốt tâm trạng và góc nhìn này từ câu mở đầu cho tới câu kết để video có màu sắc riêng biệt, tuyệt đối không dập khuôn theo các video khác.
+- TÂM THẾ BẮT BUỘC (XÓA BỎ 100% SỰ TỰ NGHI NGỜ): Người dẫn là một bác thợ lành nghề ĐÃ KIỂM CHỨNG và BIẾT CHẮC 100% mẹo này giải quyết triệt để vấn đề. Tuyệt đối không bao giờ tỏ ra nửa tin nửa ngờ, thử nghiệm may rủi hay hoài nghi hiệu quả công cụ của chính mình.
+- Hãy giữ xuyên suốt tâm trạng và góc nhìn tự tin này từ câu mở đầu cho tới câu kết để video có màu sắc riêng biệt, tuyệt đối không dập khuôn theo các video khác.
 
 ===================================================================
 2. STRICT BLACKLIST (DANH SÁCH CẤM TUYỆT ĐỐI - KHÔNG ĐƯỢC DÙNG)
 ===================================================================
-- CẤM TUYỆT ĐỐI các từ/cụm từ sáo rỗng và lời chào YouTube công nghiệp sau (không dùng dưới bất kỳ biến thể nào):
-  "Hey guys, welcome back to my channel", "Welcome back to my channel", "Morning fellas", "grab a coffee", "drawer full of", "lying around", "old-timer", "pure magic", "garage magic", "rock-solid", "razor-sharp", "world of headache", "heap of headaches", "Be honest in the comments", "Bet you wouldn't guess".
-- Hạn chế tối đa gọi "fellas" hoặc "boys": cả video chỉ được dùng tối đa 1 đến 2 lần (hoặc không cần dùng). Ưu tiên xưng hô tự nhiên bằng "I", "you", "we", "folks".
+- CẤM TUYỆT ĐỐI các cụm từ tự nghi ngờ / thử nghiệm may rủi (không dùng dưới bất kỳ biến thể nào):
+  "maybe we can", "I'm going to try", "see if this actually works", "see if it has any merit", "see if this holds water", "see if it makes sense", "see if it delivers", "experiment", "crazy idea".
+- CẤM TUYỆT ĐỐI các lời chào lặp và câu sáo rỗng YouTube công nghiệp sau (không dùng dưới bất kỳ biến thể nào):
+  "neighbor", "Well, hello there neighbor", "Morning, neighbor", "Hey guys, welcome back to my channel", "Welcome back to my channel", "Morning fellas", "grab a coffee", "drawer full of", "lying around", "old-timer", "pure magic", "garage magic", "rock-solid", "razor-sharp", "world of headache", "heap of headaches", "Be honest in the comments", "Bet you wouldn't guess".
+- Đa dạng hóa lời chào tự nhiên theo từng video (tuyệt đối không lặp từ "neighbor"). Hạn chế tối đa gọi "fellas" hoặc "boys": cả video chỉ được dùng tối đa 1 đến 2 lần (hoặc không cần dùng). Ưu tiên xưng hô tự nhiên bằng "I", "you", "we", "folks".
 - CẤM LẠM DỤNG DẤU GẠCH NGANG DÀI ("—"): Cả bài chỉ được dùng tối đa 3 đến 4 lần dấu "—". Hãy thay bằng dấu chấm (.), dấu phẩy (,) và ngắt thành các câu ngắn tự nhiên.
 
 ===================================================================
-3. CÂU CHÀO MỞ ĐẦU, CÂU CHÀO KẾT THÚC & LỒNG GHÉP TÊN KÊNH "Creative Inventions"
+3. CÔNG THỨC MỞ ĐẦU (CÂU 1 & 2), CÂU CHÀO KẾT & TÊN KÊNH "Creative Inventions"
 ===================================================================
-- Câu 1 (id = 1 — Opening Greeting + Hook):
-  + BẮT BUỘC mở bằng một lời chào thân mật, mộc mạc như người hàng xóm ghé xưởng chơi, rồi nối thẳng vào câu dẫn khơi gợi tò mò về món đồ/vấn đề trong video (không nói toạc kết quả, không dùng câu chào khuôn mẫu YouTube).
-  + Lồng ghép tự nhiên tên kênh "Creative Inventions" vào câu chào mở đầu này HOẶC để dành lồng ở câu chào kết thúc (xoay vòng linh hoạt giữa các video để không tạo cảm giác mở bài công nghiệp).
+- Câu 1 & Câu 2 (id = 1, 2 — Confident Problem-Solver Opening):
+  + CẤM mở đầu kiểu thụ động/kể lể ("hôm nay tôi sẽ thử làm một thứ gì đó...") hoặc lan man càu nhàu chuyện bên lề trước khi vào vấn đề.
+  + BẮT BUỘC đi theo cấu trúc:
+    (a) Lời chào gần gũi, đời thường, đa dạng ở mỗi video (không dùng "neighbor", không chào kiểu YouTube công nghiệp; có thể lồng mượt tên kênh "Creative Inventions" ở Câu 1 hoặc để dành lồng ở Câu cuối).
+    (b) Chạm thẳng ngay vào nỗi đau/vấn đề thực tế đang hiện trên hình (dao cùn, mũi khoan trượt, đường cắt lệch...).
+    (c) Lời hứa chắc chắn, tự tin: hôm nay sẽ chỉ cho mọi người một mẹo đơn giản giúp giải quyết triệt để vấn đề này một lần và mãi mãi (diễn đạt đa dạng bằng ngôn ngữ đời thường tự nhiên ở mỗi video, không copy-paste một câu mẫu cứng).
+  + Vẫn giữ luật KHÔNG nói toạc tên cơ chế/đồ gá ở 2 câu đầu để giữ trọn sự tò mò (hứa hẹn kết quả triệt để, giấu cách làm cụ thể).
 - Câu cuối cùng (id = ${totalItems} — Warm Closing Sign-off):
   + BẮT BUỘC có lời chào tạm biệt ấm áp, bình dị đúng chất người thợ Mỹ ngoài 65 tuổi (cảm ơn đã đồng hành, chúc một ngày vui vẻ ngoài xưởng/nhà, hẹn gặp lại lần sau).
   + Nếu Câu 1 chưa nhắc tên kênh thì BẮT BUỘC lồng tên "Creative Inventions" thật mượt vào câu chào kết thúc này (mỗi video chỉ cần nhắc tên kênh 1 lần duy nhất ở đầu hoặc cuối, hoặc cả 2 nếu diễn đạt hoàn toàn đời thường, không gượng gạo).
@@ -2258,17 +2268,17 @@ Ngôn ngữ đầu ra bắt buộc cho trường "text": ${targetLangNote}.
 ===================================================================
 4. VĂN NÓI CHÂN THỰC & 3 LUẬT TINH CHỈNH KHÚC GIỮA (15% - 75%, TỪ id ${midStartId} ĐẾN id ${midEndId})
 ===================================================================
-- Viết như lời nói miệng thật của một người thợ Mỹ ngoài 65 tuổi đang đứng làm việc và trò chuyện một mình trước máy quay: mộc mạc, gần gũi, đời thường, không phô trương, không giọng quảng cáo.
+- Viết như lời nói miệng thật của một người thợ Mỹ ngoài 65 tuổi đang đứng làm việc và trò chuyện tự tin trước máy quay: mộc mạc, gần gũi, đời thường, không phô trương, không giọng quảng cáo.
 - Tránh lặp lại cấu trúc khô khan [Động từ mệnh lệnh] + [giải thích]. Xen kẽ tự nhiên giữa lời tự sự ngôi thứ nhất và các câu nhận xét đời thường ngắn (4-7 từ), tổng thể trung bình 8-15 từ/câu, dễ đọc cho người lớn tuổi.
 - ÁP DỤNG NGHIÊM NGẶT 3 LUẬT SAU (ĐẶC BIỆT Ở KHÚC GIỮA id ${midStartId} ➔ id ${midEndId}):
   1) LUẬT "KHÔNG TẢ LẠI CÁI MẮT ĐÃ THẤY" (Anti-Narration / Show, Don't Tell):
      + Khán giả đang nhìn thấy rõ bàn tay đang kẹp gỗ, bóc băng keo, lau giẻ hay cắt phần thừa trên màn hình.
      + CẤM viết các câu mô tả hiển nhiên (kiểu bóc lớp lót, cắt phần thừa, kẹp vào ê-tô, lau bằng giẻ) quá 2 lần liên tiếp.
-     + Ở các cảnh thao tác phụ/chuẩn bị (đánh rỉ, dán nhám, bắt ốc...), hãy chuyển lời thoại sang: chia sẻ kinh nghiệm thực tế (từng bỏ qua bước này trước đây và phải trả giá), bình luận hài hước nhẹ nhàng, hoặc nhắc lại sự tò mò về món đồ sắp hoàn thành.
-  2) LUẬT "GIỮ BÍ MẬT CƠ CHẾ ĐẾN PHÚT CHÓT" (Delayed Reveal):
-     + Câu mở đầu (id 1) KHÔNG được nói toạc tên món đồ sắp chế tạo.
-     + Khi một linh kiện lạ (bánh xe, băng keo, ống đồng, miếng gỗ vát...) lần đầu xuất hiện ở nửa đầu video, TUYỆT ĐỐI KHÔNG giải thích ngay công dụng kỹ thuật của nó (không nói trước rằng chi tiết này dùng để lướt trên bàn hay giữ góc mài).
-     + Chỉ nhận xét vu vơ một cách tự nhiên rằng trông nó có vẻ hơi lạ hoặc khác thường, để khán giả tự tò mò cho tới tận khoảnh khắc công cụ thực sự được lắp vào chạy thử ở nửa sau video mới giải thích ngắn gọn.
+     + Ở các cảnh thao tác phụ/chuẩn bị (đánh rỉ, dán nhám, bắt ốc...), hãy chuyển lời thoại sang: chia sẻ kinh nghiệm thực tế (từng bỏ qua bước này trước đây và phải trả giá), bình luận hài hước nhẹ nhàng, hoặc nhắc lại sự tự tin đầy háo hức về kết quả sắp lộ diện.
+  2) LUẬT "GIỮ BÍ MẬT CƠ CHẾ ĐẾN PHÚT CHÓT" (Confident Delayed Reveal):
+     + Câu mở đầu (id 1, 2) KHÔNG được nói toạc tên cơ chế hay đồ gá sắp chế tạo.
+     + NGUYÊN TẮC GIẤU BÀI TỰ TIN: Người dẫn BIẾT CHẮC 100% mẹo này cực kỳ hiệu quả, chỉ đang cố tình giữ bí mật cơ chế để khán giả tự bất ngờ khi mọi mảnh ghép khớp lại — tuyệt đối không tỏ ra bối rối, ngập ngừng hay hoài nghi sản phẩm của chính mình.
+     + Khi một linh kiện lạ (bánh xe, băng keo, ống đồng, miếng gỗ vát...) lần đầu xuất hiện ở nửa đầu video, TUYỆT ĐỐI KHÔNG giải thích ngay công dụng kỹ thuật của nó (không nói trước rằng chi tiết này dùng để lướt trên bàn hay giữ góc mài). Chỉ úp mở nhẹ nhàng đầy tự tin kiểu "cứ để đó rồi lát nữa mọi người sẽ thấy nó khớp vào đâu", để dành lời giải thích ngắn gọn cho tới khoảnh khắc lắp vào chạy thực tế ở nửa sau video.
   3) QUY TẮC "TỶ LỆ VÀNG" CHO TOÀN BÀI & KHÚC GIỮA:
      + Giữ tỷ lệ toàn bài khoảng 70% tâm tình / gây tò mò / chia sẻ quan điểm cá nhân của người thợ và tối đa 30% mẹo hướng dẫn đắt giá.
      + Phần 30% hướng dẫn CHỈ nói khi thực sự có lỗi kỹ thuật dễ mắc phải, tuyệt đối KHÔNG hướng dẫn những thao tác cơ bản ai cũng biết.
@@ -2279,7 +2289,7 @@ Ngôn ngữ đầu ra bắt buộc cho trường "text": ${targetLangNote}.
 - Đọc lướt toàn bộ ${totalItems} câu trước khi viết để hiểu trình tự thật của video (đầu video id 1 ➔ ${introEndId}, phần thân id ${bodyStartId} ➔ ${bodyEndId}, phần cuối id ${outroStartId} ➔ ${totalItems}).
 - Xóa lặp ở ranh giới chunk 90 giây: Nếu 2 câu liên tiếp trùng thao tác do cắt phân đoạn, câu sau tuyệt đối không bắt đầu lại hay giới thiệu lại vật liệu đó — chuyển thành lời tiếp nối, nhận xét ngắn hoặc cảm nhận tay.
 - Cầu nối chuyển cảnh (Phase-to-Phase Bridging): Khi video chuyển sang giai đoạn/bộ phận mới, câu đầu của giai đoạn mới phải giải thích tự nhiên mối liên hệ với phần vừa làm xong, để mọi thao tác phục vụ DUY NHẤT một mục tiêu chung.
-- Giữ cao trào đến cuối: Tuyệt đối không tuyên bố đã xong hay bắt đầu thử nghiệm ở giữa chừng khi phía sau vẫn còn thao tác. Chỉ đẩy cao trào kiểm tra thành quả ở đúng 2-3 câu cuối (từ id ${finalClimaxStartId} đến id ${totalItems}).
+- Giữ cao trào đến cuối: Tuyệt đối không tuyên bố đã xong hay bắt đầu trình diễn thành quả ở giữa chừng khi phía sau vẫn còn thao tác. Chỉ đẩy cao trào chứng minh hiệu quả thực tế ở đúng 2-3 câu cuối (từ id ${finalClimaxStartId} đến id ${totalItems}).
 
 ===================================================================
 6. QUY TẮC KỸ THUẬT BẮT BUỘC (KHÓA CỨNG ID & TIMESTAMP)
@@ -2321,7 +2331,7 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
                     }
                 ],
                 generationConfig: {
-                    temperature: 0.95,
+                    temperature: 0.9,
                     topP: 0.95,
                     maxOutputTokens: 8192,
                     responseMimeType: "application/json"
