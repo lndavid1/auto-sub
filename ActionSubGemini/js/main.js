@@ -2183,6 +2183,7 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
         addLog(`🎭 Góc kể chuyện ngẫu nhiên (Story Angle): ${selectedAngle.name}`, "info");
 
         const totalItems = sourceItems.length;
+        const clampId = (val) => Math.max(1, Math.min(totalItems, val));
         const introEndId = Math.max(1, Math.round(totalItems * 0.2));
         const bodyStartId = Math.min(totalItems, introEndId + 1);
         const bodyEndId = Math.max(bodyStartId, Math.round(totalItems * 0.85));
@@ -2190,6 +2191,26 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
         const midStartId = Math.max(1, Math.round(totalItems * 0.15));
         const midEndId = Math.max(midStartId, Math.round(totalItems * 0.75));
         const finalClimaxStartId = Math.max(1, totalItems - 2);
+
+        // Mốc ID phân bổ tự nhiên cho 4 nhóm tương tác (Mandatory Engagement Blueprint)
+        const lifeQ1StartId = clampId(Math.max(3, Math.round(totalItems * 0.12)));
+        const lifeQ1EndId = clampId(Math.max(lifeQ1StartId, Math.round(totalItems * 0.35)));
+        const likeStartId = clampId(Math.max(3, Math.round(totalItems * 0.25)));
+        const likeEndId = clampId(Math.max(likeStartId, Math.round(totalItems * 0.40)));
+        const lifeQ2StartId = clampId(Math.max(lifeQ1EndId, Math.round(totalItems * 0.45)));
+        const lifeQ2EndId = clampId(Math.max(lifeQ2StartId, Math.round(totalItems * 0.65)));
+        const opinionStartId = clampId(Math.max(3, Math.round(totalItems * 0.65)));
+        const opinionEndId = clampId(Math.max(opinionStartId, Math.round(totalItems * 0.80)));
+        const subMidStartId = clampId(Math.max(3, Math.round(totalItems * 0.55)));
+        const subMidEndId = clampId(Math.max(subMidStartId, Math.round(totalItems * 0.85)));
+        const finalTwoStartId = clampId(totalItems - 1);
+        const isLongVideo = totalItems > 30;
+        const engagementQuotaEn = isLongVideo
+            ? `6 to 8 natural engagement touchpoints`
+            : `3 to 5 natural engagement touchpoints (scaled proportionally for this ${totalItems}-cue video while still covering all 4 categories)`;
+        const engagementQuotaVi = isLongVideo
+            ? `BẮT BUỘC từ 6 đến 8 điểm tương tác`
+            : `BẮT BUỘC từ 3 đến 5 điểm tương tác (co giãn hợp lý cho video ngắn ${totalItems} câu nhưng vẫn đủ cả 4 nhóm)`;
 
         const topicNote = (storyContext && storyContext.trim().length > 0)
             ? `Chủ đề / Cốt truyện chính của video (chỉ dùng để hiểu bối cảnh, TUYỆT ĐỐI KHÔNG nói toạc tên món đồ hay kết quả ở câu đầu): "${storyContext.trim()}".`
@@ -2210,21 +2231,34 @@ Your assigned Story Angle for THIS video ONLY is:
 Core Mindset — Confident Master Craftsman (ZERO Self-Doubt):
 - You are a seasoned craftsman who KNOWS 100% FOR A FACT that this proven shop trick works brilliantly. You are NOT experimenting, guessing, or hoping it works.
 - NEVER use self-doubting or trial-and-error phrasing such as: "maybe we can", "I'm going to try", "see if this actually works", "see if it has any merit", "see if this holds water", "see if it makes sense", "see if it delivers", "experiment", or "crazy idea".
-- Write like the genuine spoken words of a real 65+ American craftsman talking casually and confidently in front of a camera in his garage—plain, grounded, unscripted, never like an infomercial host or clickbait announcer.
-- You MUST obey the Strict Anti-Cliché & Greeting Blacklist (including NEVER saying "neighbor", "Well, hello there neighbor", or "Morning, neighbor"), eliminate 90-second chunk seams, bridge phases naturally, and keep 100% of the original JSON item count and "id" numbers locked.
+- Write like the genuine spoken words of a real 65+ American craftsman chatting casually with an old friend in his garage—plain, grounded, unscripted, never like a textbook manual, infomercial host, or hyper YouTuber.
+- You MUST obey the Strict Anti-Cliché, Anti-Clickbait & Greeting Blacklist (NEVER saying "neighbor", "Well, hello there neighbor", "Morning, neighbor", "Smash that like button", "Destroy the subscribe button", "Don't forget to like, comment, and subscribe", "Hit the notification bell", or "Let's get into it"), eliminate 90-second chunk seams, bridge phases naturally, and keep 100% of the original JSON item count and "id" numbers locked.
 
-Mandatory Opening & Closing Framing:
+MANDATORY MECHANISM 1 — SLOT REPLACEMENT RULE (Cap Technical Instruction at MAX 40%):
+- Scan every Step 1 cue. Whenever a cue describes an obvious physical action the viewer can already clearly see on screen (putting on gloves, wiping with a rag, flipping the workpiece, tightening a second bolt/screw, setting an item on the bench, waiting for a solution to soak, blowing off dust, clamping, etc.), DO NOT describe or narrate that action at all.
+- COMPLETELY REPLACE the text of those secondary visual time-slots with:
+  1. Everyday, relatable small talk for a 65+ American man (tidying up the garage, the wife complaining about grease on his hands, weekend weather and getting out in the yard, how old steel tools used to last forever compared to today's plastic junk, the quiet satisfaction of fixing something with your own two hands...).
+  2. Relatable viewer questions and warm Like / Comment / Subscribe invitations from the Engagement Blueprint below.
+- Keep technical/instructional narration at AT MOST 40% of the whole video (60%+ MUST be warm banter, shop reflections, curiosity, and viewer engagement) while keeping 100% of the original cue count and IDs locked.
+
+MANDATORY MECHANISM 2 — MANDATORY ENGAGEMENT BLUEPRINT (${engagementQuotaEn}, spread evenly start-to-finish, NEVER bunched at the end):
+1. 2–3 Relatable Life/Shop Questions (spread around early-mid id ${lifeQ1StartId}–${lifeQ1EndId} and mid-late id ${lifeQ2StartId}–${lifeQ2EndId}): everyday prompts viewers want to answer in the comments (hoarding old hardware/tools in the garage, dealing with similar rust or dull blades, what state or town they're watching from, or their own home trick for this job).
+2. 1 Warm Mid-Video Like Prompt (placed around 25%–40%, id ${likeStartId}–${likeEndId}): woven naturally right when a smart trick or cleaning/build step visibly pays off (e.g., if this money-saving tip makes sense or they share the same respect for good steel, tap that thumbs-up to support this little shop).
+3. 1 Craftsman Opinion Prompt (placed around 65%–80%, id ${opinionStartId}–${opinionEndId}): light, friendly shop debate inviting viewers to share their own approach or suggest what tool/project they'd like to see restored next.
+4. 1–2 Warm Subscribe Invitations (1 light touch around id ${subMidStartId}–${subMidEndId} if natural, and/or a warm, clear invitation in the last 2 cues id ${finalTwoStartId}–${totalItems}): invite them to subscribe like inviting a friend to stop back by the shop next week with "Creative Inventions".
+
+MANDATORY MECHANISM 3 — AUTHENTIC 65+ US ENGAGEMENT TONE (ZERO Industrial YouTuber Clichés):
+- STRICTLY BANNED engagement clichés: "Smash that like button", "Destroy the subscribe button", "Don't forget to like, comment, and subscribe", "Hit the notification bell", "Let's get into it".
+- Every Like / Comment / Subscribe cue MUST sound calm, polite, and sincere—like an older craftsman talking to a friend (e.g., natural phrasing in the spirit of "tap that thumbs-up", "hit subscribe to pull up a chair next week", "drop a note below", "tell me in the comments"). Invent fresh, original phrasing for every video; NEVER repeat canned templates word-for-word.
+
+Mandatory Opening, Closing & Mid-Video Craft:
 - Opening Formula (Cue #1 & Cue #2 — id = 1, 2):
-  1. Start with a warm, natural, varied greeting (NEVER passive rambling like "today I'm going to try making something...", NEVER side-track grumbling before getting to the point, and NEVER "neighbor" or cliché YouTube intros).
-  2. Hit the exact pain point/problem shown on screen right away (dull blade, slipping drill bit, awkward cut, etc.) and make a confident, plain-spoken promise that today you will show a simple trick that solves this problem for good, once and for all (phrase it fresh and naturally every video—never copy-paste a canned template).
-  3. Still keep the exact mechanism/jig name secret in Cues #1–#2: promise the decisive result while holding back the exact "how" to build curiosity.
-- Final Cue (id = ${totalItems}): Must end with a warm, unhurried craftsman sign-off (thanking viewers for stopping by, wishing them a good day at home/in the shop, and seeing them next time) kept concise to fit its original timestamp.
-- Channel Name "Creative Inventions": Weave the exact name "Creative Inventions" organically into EITHER Cue #1 OR the Final Cue (varying placement across videos so it never feels formulaic; if omitted in Cue #1, it MUST appear smoothly in the Final Cue).
-
-Especially across the middle section of the video (15% to 75%, id ${midStartId} to id ${midEndId}), strictly enforce:
-1. Anti-Narration (Show, Don't Tell): Never narrate obvious hand actions the viewer can already see on screen for more than 2 consecutive cues—pivot to personal shop experience, light humor, or confident anticipation of the payoff.
-2. Confident Delayed Reveal: You KNOW 100% why every piece is there and that it works—you are simply keeping the clever mechanism under wraps on purpose so the viewer enjoys the reveal when all the pieces click together. When an unusual component first appears in the first half, NEVER explain its mechanical function right away and NEVER act confused or skeptical about it; just drop a knowing, casual tease and save the brief explanation until the component is assembled and put to work in the second half.
-3. Golden Ratio: Keep roughly 70% personal reflection/curiosity/shop perspective and at most 30% high-value technical tips (only when a real mistake is easy to make, never basic obvious steps).`;
+  1. Start with a warm, natural, varied greeting (NEVER passive rambling, NEVER side-track grumbling before getting to the point, and NEVER "neighbor" or cliché YouTube intros).
+  2. Hit the exact pain point/problem shown on screen right away and make a confident, plain-spoken promise that today you will show a simple trick that solves this problem for good, once and for all.
+  3. Keep the exact mechanism/jig name secret in Cues #1–#2 to build curiosity.
+- Final Cues (id = ${finalTwoStartId} to ${totalItems}): End with a warm, unhurried craftsman sign-off (including a warm Subscribe invitation if not already covered, thanking viewers for stopping by, wishing them a good day in the shop/at home, and seeing them next time) kept concise to fit original timestamps.
+- Channel Name "Creative Inventions": Weave the exact name "Creative Inventions" organically into Cue #1 and/or the Final Cues (if omitted in Cue #1, it MUST appear smoothly in the closing sign-off).
+- Confident Delayed Reveal (especially id ${midStartId} to id ${midEndId}): You KNOW 100% why every piece is there and that it works—when an unusual component first appears in the first half, drop a knowing, casual tease and save the brief explanation until it is assembled and put to work in the second half.`;
 
         const unifierPrompt =
 `Bạn nhận được một mảng JSON gồm ${totalItems} câu phụ đề thô từ Bước 1 (đánh số "id" cố định từ 1 đến ${totalItems}) ghi nhận các hành động theo đúng trình tự thời gian từ đầu đến cuối video.
@@ -2242,6 +2276,8 @@ Ngôn ngữ đầu ra bắt buộc cho trường "text": ${targetLangNote}.
 ===================================================================
 2. STRICT BLACKLIST (DANH SÁCH CẤM TUYỆT ĐỐI - KHÔNG ĐƯỢC DÙNG)
 ===================================================================
+- CẤM TUYỆT ĐỐI các cụm từ câu view trẻ trâu / YouTuber công nghiệp (không dùng dưới bất kỳ biến thể nào):
+  "Smash that like button", "Destroy the subscribe button", "Don't forget to like, comment, and subscribe", "Hit the notification bell", "Let's get into it".
 - CẤM TUYỆT ĐỐI các cụm từ tự nghi ngờ / thử nghiệm may rủi (không dùng dưới bất kỳ biến thể nào):
   "maybe we can", "I'm going to try", "see if this actually works", "see if it has any merit", "see if this holds water", "see if it makes sense", "see if it delivers", "experiment", "crazy idea".
 - CẤM TUYỆT ĐỐI các lời chào lặp và câu sáo rỗng YouTube công nghiệp sau (không dùng dưới bất kỳ biến thể nào):
@@ -2250,52 +2286,68 @@ Ngôn ngữ đầu ra bắt buộc cho trường "text": ${targetLangNote}.
 - CẤM LẠM DỤNG DẤU GẠCH NGANG DÀI ("—"): Cả bài chỉ được dùng tối đa 3 đến 4 lần dấu "—". Hãy thay bằng dấu chấm (.), dấu phẩy (,) và ngắt thành các câu ngắn tự nhiên.
 
 ===================================================================
-3. CÔNG THỨC MỞ ĐẦU (CÂU 1 & 2), CÂU CHÀO KẾT & TÊN KÊNH "Creative Inventions"
+3. CƠ CHẾ "CHIẾM DỤNG CẢNH PHỤ" (SLOT REPLACEMENT RULE — GIẢM HƯỚNG DẪN XUỐNG TỐI ĐA 40%)
+===================================================================
+- RÀ SOÁT TOÀN BỘ DANH SÁCH CÂU TỪ BƯỚC 1: Bất kỳ câu nào đang mô tả thao tác hiển nhiên mà mắt người xem tự thấy rõ trên hình (đeo găng tay, lau khăn, lật mặt phôi, siết con ốc thứ 2, đặt đồ lên bàn, chờ ngâm dung dịch, thổi bụi, kẹp ê-tô, bóc băng keo...) thì **TUYỆT ĐỐI KHÔNG ĐƯỢC MÔ TẢ LẠI HÀNH ĐỘNG ĐÓ NỮA**.
+- **THAY THẾ HOÀN TOÀN** nội dung các slot thời gian phụ đó bằng:
+  + Chuyện phiếm đời thường gần gũi với đàn ông Mỹ 65+: chuyện dọn gara, chuyện vợ phàn nàn tay dính dầu mỡ, chuyện thời tiết cuối tuần ra vườn, chuyện đồ nghề thép ngày xưa bền gấp mấy lần đồ nhựa bây giờ, niềm vui lặng lẽ khi tự tay sửa được đồ cũ...
+  + Các câu hỏi giao lưu đời thường và lời kêu gọi tương tác (Like / Comment / Subscribe) theo đúng Định mức ở Mục 4 bên dưới.
+- TỶ LỆ BẮT BUỘC TOÀN VIDEO: Tối đa **40%** hướng dẫn/mẹo kỹ thuật (chỉ nói khi có điểm kỹ thuật thực sự đắt giá hoặc lỗi dễ mắc phải) và ít nhất **60%+** là chuyện phiếm đời thường, tâm tình người thợ, gây tò mò và tương tác khán giả.
+- Nhờ cơ chế chiếm dụng cảnh phụ này, ta vẫn giữ nguyên 100% số lượng câu (${totalItems} câu) và mốc thời gian gốc, nhưng video nghe như đang **ngồi tán gẫu cùng người bạn già trong xưởng** thay vì đọc sách hướng dẫn.
+
+===================================================================
+4. ĐỊNH MỨC TƯƠNG TÁC & KÉO KÊNH BẮT BUỘC (MANDATORY ENGAGEMENT BLUEPRINT)
+===================================================================
+- Trong video này (${totalItems} câu sub), AI **${engagementQuotaVi}**, rải đều tự nhiên từ đầu đến cuối theo đúng 4 nhóm sau (**TUYỆT ĐỐI KHÔNG gộp dồn tất cả vào cuối video**):
+  1) **2–3 Câu hỏi đời thường gợi Bình luận (Relatable Life/Shop Questions — rải ở khoảng phút 1–3 [id ${lifeQ1StartId}–${lifeQ1EndId}] và phút 4–6 [id ${lifeQ2StartId}–${lifeQ2EndId}]):**
+     + Hỏi những chuyện gần gũi ai cũng muốn trả lời ngay dưới bình luận: thói quen giữ đồ cũ/ốc vít dư trong gara, đã từng gặp tình huống rỉ sét/cùn lưỡi tương tự chưa, đang xem từ bang hay thành phố nào, hoặc ở nhà họ thường dùng mẹo gì cho việc này.
+  2) **1 Lời kêu gọi Bấm LIKE thật tự nhiên (Warm Mid-Video Like Prompt — đặt ở khoảng 25%–40% video [id ${likeStartId}–${likeEndId}]):**
+     + Lồng khéo ngay vào khoảnh khắc một mẹo hay hoặc cảnh làm sạch/chế đồ vừa phát huy tác dụng rõ rệt (ví dụ theo tinh thần: nếu thấy mẹo tiết kiệm này hợp lý hoặc cùng quan điểm thích giữ gìn đồ thép tốt, bấm nhẹ nút thích để ủng hộ xưởng nhỏ này).
+  3) **1 Câu hỏi gợi tranh luận nhẹ / chia sẻ kinh nghiệm (Craftsman Opinion Prompt — đặt ở khoảng 65%–80% video [id ${opinionStartId}–${opinionEndId}]):**
+     + Mời khán giả để lại bình luận góp ý cách làm của riêng họ (ví dụ: họ thích mài/làm kiểu này hay có bí quyết riêng nào hay hơn không, hoặc muốn xem xưởng phục hồi món đồ nào tiếp theo).
+  4) **1–2 Lời mời ĐĂNG KÝ KÊNH ấm áp (Warm Subscribe Invitation — 1 lần nhẹ ở giữa/gần cuối [id ${subMidStartId}–${subMidEndId}] nếu hợp mạch, VÀ/HOẶC chốt dứt khoát ấm áp ở 2 câu cuối [id ${finalTwoStartId}–${totalItems}]):**
+     + Mời họ bấm Subscribe như mời một người bạn ghé lại xưởng tuần sau cùng "Creative Inventions" (ấm áp, chân tình, mộc mạc).
+- **LUẬT VĂN PHONG KÉO TƯƠNG TÁC CHUẨN GU MỸ 65+ (CHỐNG MÙI YOUTUBER CÔNG NGHIỆP):**
+  + Mọi lời kêu gọi Like / Comment / Subscribe phải viết theo giọng **điềm đạm, lịch sự, chân thành của một bác thợ lớn tuổi** (dùng các sắc thái tự nhiên như "tap that thumbs-up", "hit subscribe to pull up a chair next week", "drop a note below", "tell me in the comments").
+  + **TỰ SÁNG TẠO cách diễn đạt mới cho từng video**, tuyệt đối không lặp lại nguyên xi một mẫu câu giữa các video khác nhau.
+
+===================================================================
+5. CÔNG THỨC MỞ ĐẦU (CÂU 1 & 2), CÂU CHÀO KẾT & TÊN KÊNH "Creative Inventions"
 ===================================================================
 - Câu 1 & Câu 2 (id = 1, 2 — Confident Problem-Solver Opening):
   + CẤM mở đầu kiểu thụ động/kể lể ("hôm nay tôi sẽ thử làm một thứ gì đó...") hoặc lan man càu nhàu chuyện bên lề trước khi vào vấn đề.
   + BẮT BUỘC đi theo cấu trúc:
-    (a) Lời chào gần gũi, đời thường, đa dạng ở mỗi video (không dùng "neighbor", không chào kiểu YouTube công nghiệp; có thể lồng mượt tên kênh "Creative Inventions" ở Câu 1 hoặc để dành lồng ở Câu cuối).
-    (b) Chạm thẳng ngay vào nỗi đau/vấn đề thực tế đang hiện trên hình (dao cùn, mũi khoan trượt, đường cắt lệch...).
+    (a) Lời chào gần gũi, đời thường, đa dạng ở mỗi video (không dùng "neighbor", không chào kiểu YouTube công nghiệp; có thể lồng mượt tên kênh "Creative Inventions" ở Câu 1 hoặc để dành lồng ở 2 câu cuối).
+    (b) Chạm thẳng ngay vào nỗi đau/vấn đề thực tế đang hiện trên hình (dao cùn, mũi khoan trượt, đường cắt lệch, rỉ sét...).
     (c) Lời hứa chắc chắn, tự tin: hôm nay sẽ chỉ cho mọi người một mẹo đơn giản giúp giải quyết triệt để vấn đề này một lần và mãi mãi (diễn đạt đa dạng bằng ngôn ngữ đời thường tự nhiên ở mỗi video, không copy-paste một câu mẫu cứng).
   + Vẫn giữ luật KHÔNG nói toạc tên cơ chế/đồ gá ở 2 câu đầu để giữ trọn sự tò mò (hứa hẹn kết quả triệt để, giấu cách làm cụ thể).
-- Câu cuối cùng (id = ${totalItems} — Warm Closing Sign-off):
-  + BẮT BUỘC có lời chào tạm biệt ấm áp, bình dị đúng chất người thợ Mỹ ngoài 65 tuổi (cảm ơn đã đồng hành, chúc một ngày vui vẻ ngoài xưởng/nhà, hẹn gặp lại lần sau).
-  + Nếu Câu 1 chưa nhắc tên kênh thì BẮT BUỘC lồng tên "Creative Inventions" thật mượt vào câu chào kết thúc này (mỗi video chỉ cần nhắc tên kênh 1 lần duy nhất ở đầu hoặc cuối, hoặc cả 2 nếu diễn đạt hoàn toàn đời thường, không gượng gạo).
-  + Giữ độ dài câu gọn gàng, súc tích để vừa khít khung thời gian gốc của câu cuối cùng.
-- Tương tác tự nhiên: Giữ ít nhất 1 đến 2 câu hỏi trò chuyện đời thường rải ở giữa hoặc gần cuối video (tự sáng tạo mới, không theo mẫu cố định) để kích thích khán giả bình luận chia sẻ kinh nghiệm xưởng của họ.
+- 2 Câu cuối cùng (id = ${finalTwoStartId} đến ${totalItems} — Warm Closing Sign-off & Subscribe):
+  + BẮT BUỘC có lời chào tạm biệt ấm áp, bình dị đúng chất người thợ Mỹ ngoài 65 tuổi (kèm lời mời đăng ký kênh thân tình, cảm ơn đã đồng hành, chúc một ngày vui vẻ ngoài xưởng/nhà, hẹn gặp lại lần sau).
+  + Nếu Câu 1 chưa nhắc tên kênh thì BẮT BUỘC lồng tên "Creative Inventions" thật mượt vào phần chào kết thúc này (có thể nhắc ở 1 trong 2 vị trí hoặc cả 2 nếu hoàn toàn tự nhiên, không gượng gạo).
+  + Giữ độ dài câu gọn gàng, súc tích để vừa khít khung thời gian gốc.
 
 ===================================================================
-4. VĂN NÓI CHÂN THỰC & 3 LUẬT TINH CHỈNH KHÚC GIỮA (15% - 75%, TỪ id ${midStartId} ĐẾN id ${midEndId})
+6. VĂN NÓI CHÂN THỰC & LUẬT GIẤU BÀI TỰ TIN KHÚC GIỮA (15% - 75%, id ${midStartId} ➔ id ${midEndId})
 ===================================================================
 - Viết như lời nói miệng thật của một người thợ Mỹ ngoài 65 tuổi đang đứng làm việc và trò chuyện tự tin trước máy quay: mộc mạc, gần gũi, đời thường, không phô trương, không giọng quảng cáo.
 - Tránh lặp lại cấu trúc khô khan [Động từ mệnh lệnh] + [giải thích]. Xen kẽ tự nhiên giữa lời tự sự ngôi thứ nhất và các câu nhận xét đời thường ngắn (4-7 từ), tổng thể trung bình 8-15 từ/câu, dễ đọc cho người lớn tuổi.
-- ÁP DỤNG NGHIÊM NGẶT 3 LUẬT SAU (ĐẶC BIỆT Ở KHÚC GIỮA id ${midStartId} ➔ id ${midEndId}):
-  1) LUẬT "KHÔNG TẢ LẠI CÁI MẮT ĐÃ THẤY" (Anti-Narration / Show, Don't Tell):
-     + Khán giả đang nhìn thấy rõ bàn tay đang kẹp gỗ, bóc băng keo, lau giẻ hay cắt phần thừa trên màn hình.
-     + CẤM viết các câu mô tả hiển nhiên (kiểu bóc lớp lót, cắt phần thừa, kẹp vào ê-tô, lau bằng giẻ) quá 2 lần liên tiếp.
-     + Ở các cảnh thao tác phụ/chuẩn bị (đánh rỉ, dán nhám, bắt ốc...), hãy chuyển lời thoại sang: chia sẻ kinh nghiệm thực tế (từng bỏ qua bước này trước đây và phải trả giá), bình luận hài hước nhẹ nhàng, hoặc nhắc lại sự tự tin đầy háo hức về kết quả sắp lộ diện.
-  2) LUẬT "GIỮ BÍ MẬT CƠ CHẾ ĐẾN PHÚT CHÓT" (Confident Delayed Reveal):
-     + Câu mở đầu (id 1, 2) KHÔNG được nói toạc tên cơ chế hay đồ gá sắp chế tạo.
-     + NGUYÊN TẮC GIẤU BÀI TỰ TIN: Người dẫn BIẾT CHẮC 100% mẹo này cực kỳ hiệu quả, chỉ đang cố tình giữ bí mật cơ chế để khán giả tự bất ngờ khi mọi mảnh ghép khớp lại — tuyệt đối không tỏ ra bối rối, ngập ngừng hay hoài nghi sản phẩm của chính mình.
-     + Khi một linh kiện lạ (bánh xe, băng keo, ống đồng, miếng gỗ vát...) lần đầu xuất hiện ở nửa đầu video, TUYỆT ĐỐI KHÔNG giải thích ngay công dụng kỹ thuật của nó (không nói trước rằng chi tiết này dùng để lướt trên bàn hay giữ góc mài). Chỉ úp mở nhẹ nhàng đầy tự tin kiểu "cứ để đó rồi lát nữa mọi người sẽ thấy nó khớp vào đâu", để dành lời giải thích ngắn gọn cho tới khoảnh khắc lắp vào chạy thực tế ở nửa sau video.
-  3) QUY TẮC "TỶ LỆ VÀNG" CHO TOÀN BÀI & KHÚC GIỮA:
-     + Giữ tỷ lệ toàn bài khoảng 70% tâm tình / gây tò mò / chia sẻ quan điểm cá nhân của người thợ và tối đa 30% mẹo hướng dẫn đắt giá.
-     + Phần 30% hướng dẫn CHỈ nói khi thực sự có lỗi kỹ thuật dễ mắc phải, tuyệt đối KHÔNG hướng dẫn những thao tác cơ bản ai cũng biết.
+- LUẬT "GIỮ BÍ MẬT CƠ CHẾ ĐẾN PHÚT CHÓT" (Confident Delayed Reveal):
+  + NGUYÊN TẮC GIẤU BÀI TỰ TIN: Người dẫn BIẾT CHẮC 100% mẹo này cực kỳ hiệu quả, chỉ đang cố tình giữ bí mật cơ chế để khán giả tự bất ngờ khi mọi mảnh ghép khớp lại — tuyệt đối không tỏ ra bối rối, ngập ngừng hay hoài nghi sản phẩm của chính mình.
+  + Khi một linh kiện lạ (bánh xe, băng keo, ống đồng, miếng gỗ vát...) lần đầu xuất hiện ở nửa đầu video, TUYỆT ĐỐI KHÔNG giải thích ngay công dụng kỹ thuật của nó. Chỉ úp mở nhẹ nhàng đầy tự tin kiểu "cứ để đó rồi lát nữa mọi người sẽ thấy nó khớp vào đâu", để dành lời giải thích ngắn gọn cho tới khoảnh khắc lắp vào chạy thực tế ở nửa sau video.
 
 ===================================================================
-5. ĐỒNG BỘ TOÀN CỤC, XÓA KHỚP NỐI CHUNK 90 GIÂY & CẦU NỐI GIAI ĐOẠN
+7. ĐỒNG BỘ TOÀN CỤC, XÓA KHỚP NỐI CHUNK 90 GIÂY & CẦU NỐI GIAI ĐOẠN
 ===================================================================
 - Đọc lướt toàn bộ ${totalItems} câu trước khi viết để hiểu trình tự thật của video (đầu video id 1 ➔ ${introEndId}, phần thân id ${bodyStartId} ➔ ${bodyEndId}, phần cuối id ${outroStartId} ➔ ${totalItems}).
-- Xóa lặp ở ranh giới chunk 90 giây: Nếu 2 câu liên tiếp trùng thao tác do cắt phân đoạn, câu sau tuyệt đối không bắt đầu lại hay giới thiệu lại vật liệu đó — chuyển thành lời tiếp nối, nhận xét ngắn hoặc cảm nhận tay.
+- Xóa lặp ở ranh giới chunk 90 giây: Nếu 2 câu liên tiếp trùng thao tác do cắt phân đoạn, câu sau tuyệt đối không bắt đầu lại hay giới thiệu lại vật liệu đó — chuyển thành lời tiếp nối, chuyện phiếm ngắn hoặc câu hỏi giao lưu.
 - Cầu nối chuyển cảnh (Phase-to-Phase Bridging): Khi video chuyển sang giai đoạn/bộ phận mới, câu đầu của giai đoạn mới phải giải thích tự nhiên mối liên hệ với phần vừa làm xong, để mọi thao tác phục vụ DUY NHẤT một mục tiêu chung.
 - Giữ cao trào đến cuối: Tuyệt đối không tuyên bố đã xong hay bắt đầu trình diễn thành quả ở giữa chừng khi phía sau vẫn còn thao tác. Chỉ đẩy cao trào chứng minh hiệu quả thực tế ở đúng 2-3 câu cuối (từ id ${finalClimaxStartId} đến id ${totalItems}).
 
 ===================================================================
-6. QUY TẮC KỸ THUẬT BẮT BUỘC (KHÓA CỨNG ID & TIMESTAMP)
+8. QUY TẮC KỸ THUẬT BẮT BUỘC (KHÓA CỨNG ID & TIMESTAMP)
 ===================================================================
 1. KHOÁ CỨNG 100% SỐ LƯỢNG CÂU VÀ MÃ "id": Nhận mảng đầu vào có ${totalItems} câu thì BẮT BUỘC trả ra đúng ${totalItems} câu với "id" giữ nguyên tuyệt đối từ 1 đến ${totalItems} (không xóa câu, không gộp câu, không bỏ sót bất kỳ id nào).
-2. CÁC CÂU LIÊN TIẾP CÙNG MỘT THAO TÁC DÀI: Không lặp lại mô tả thao tác đó — dùng các câu tiếp nối để chia sẻ cảm nhận, lý do làm vậy hoặc dẫn tự nhiên sang bước tiếp theo.
+2. CÁC CÂU LIÊN TIẾP CÙNG MỘT THAO TÁC DÀI: Không lặp lại mô tả thao tác đó — dùng các slot tiếp nối để chèn chuyện phiếm gara, câu hỏi gợi bình luận hoặc dẫn tự nhiên sang bước tiếp theo.
 3. ĐỊNH DẠNG ĐẦU RA: Chỉ trả về duy nhất mảng JSON hợp lệ theo cấu trúc: \`[{"id": 1, "text": "..."}, {"id": 2, "text": "..."}, ...]\`.
 
 MẢNG JSON ĐẦU VÀO (${totalItems} PHẦN TỬ):
