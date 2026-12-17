@@ -158,6 +158,33 @@ GUIDELINES:
     const toggleStyleSectionBtn = document.getElementById('toggleStyleSectionBtn');
     const engineStatus = document.getElementById('engineStatus');
 
+    // DOM Elements - 4-Tab Navigation, Quick Overview & Chapters Sub-View
+    const headerElevenBadge = document.getElementById('headerElevenBadge');
+    const tabReviewBadge = document.getElementById('tabReviewBadge');
+    const quickChipModel = document.getElementById('quickChipModel');
+    const quickChipPersona = document.getElementById('quickChipPersona');
+    const quickChipVoice = document.getElementById('quickChipVoice');
+    const quickGeminiModel = document.getElementById('quickGeminiModel');
+    const quickPersonaName = document.getElementById('quickPersonaName');
+    const quickElevenVoice = document.getElementById('quickElevenVoice');
+    const quickElevenToggle = document.getElementById('quickElevenToggle');
+    const btnQuickJumpVoice = document.getElementById('btnQuickJumpVoice');
+    const btnQuickJumpSettings = document.getElementById('btnQuickJumpSettings');
+    const elevenToggleStatusText = document.getElementById('elevenToggleStatusText');
+    const reviewEmptyState = document.getElementById('reviewEmptyState');
+    const btnEmptyGoRun = document.getElementById('btnEmptyGoRun');
+    const reviewSessionPill = document.getElementById('reviewSessionPill');
+    const reviewStickyFooter = document.getElementById('reviewStickyFooter');
+    const subTabScriptBtn = document.getElementById('subTabScriptBtn');
+    const subTabChaptersBtn = document.getElementById('subTabChaptersBtn');
+    const reviewSubPillCount = document.getElementById('reviewSubPillCount');
+    const chaptersSubPillCount = document.getElementById('chaptersSubPillCount');
+    const reviewScriptSubview = document.getElementById('reviewScriptSubview');
+    const reviewChaptersSubview = document.getElementById('reviewChaptersSubview');
+    const chaptersListContainer = document.getElementById('chaptersListContainer');
+    const btnCopyChapters = document.getElementById('btnCopyChapters');
+    const btnReinsertChapterMarkers = document.getElementById('btnReinsertChapterMarkers');
+
     // Default ElevenLabs Voice Settings (Giọng kể chuyện trầm ấm)
     const DEFAULT_ELEVEN_VOICE_SETTINGS = {
         stability: 0.50,
@@ -178,6 +205,9 @@ GUIDELINES:
     let elevenVoicesMap = new Map(); // voice_id -> { name, category, preview_url }
     let currentPreviewAudio = null;
     let activeReviewSession = null; // { items, resolve }
+    let activeMainTab = 'run';
+    let latestVideoChapters = [];
+    let latestTimelineOffsetSec = 0;
 
     // ==========================================
     // INITIALIZATION & SETTINGS STORAGE
@@ -324,6 +354,7 @@ GUIDELINES:
             updateElevenSliderReadouts();
             updateElevenEnabledUI();
             updateStyleControlsVisibility();
+            syncQuickOverviewBar();
 
             if (isNodeAvailable) {
                 engineStatus.textContent = `Node ${process.version}`;
@@ -373,9 +404,146 @@ GUIDELINES:
             if (elevenStyle) localStorage.setItem('actionsub_eleven_style', elevenStyle.value);
             if (elevenSpeed) localStorage.setItem('actionsub_eleven_speed', elevenSpeed.value);
             if (elevenSpeakerBoost) localStorage.setItem('actionsub_eleven_speaker_boost', String(elevenSpeakerBoost.checked));
+            syncQuickOverviewBar();
         } catch (e) {
             console.error("Save settings error:", e);
         }
+    }
+
+    // ==========================================
+    // 4-TAB NAVIGATION & QUICK OVERVIEW SYNC
+    // ==========================================
+    function switchMainTab(tabName) {
+        const target = tabName || 'run';
+        activeMainTab = target;
+
+        const allButtons = document.querySelectorAll('.main-tab-btn');
+        allButtons.forEach(btn => {
+            const isActive = btn.getAttribute('data-tab') === target;
+            btn.classList.toggle('active', isActive);
+            btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        });
+
+        const allPanels = document.querySelectorAll('.tab-panel');
+        allPanels.forEach(panel => {
+            const isActive = panel.getAttribute('data-tab-panel') === target;
+            panel.classList.toggle('active', isActive);
+        });
+
+        syncQuickOverviewBar();
+
+        if (target === 'review') {
+            requestAnimationFrame(() => resizeAllReviewTextareas());
+        }
+    }
+
+    function switchReviewSubTab(subtabName) {
+        const isChapters = subtabName === 'chapters';
+        if (subTabScriptBtn) subTabScriptBtn.classList.toggle('active', !isChapters);
+        if (subTabChaptersBtn) subTabChaptersBtn.classList.toggle('active', isChapters);
+        if (reviewScriptSubview) reviewScriptSubview.style.display = isChapters ? 'none' : 'flex';
+        if (reviewChaptersSubview) reviewChaptersSubview.style.display = isChapters ? 'flex' : 'none';
+        if (!isChapters) {
+            requestAnimationFrame(() => resizeAllReviewTextareas());
+        }
+    }
+
+    function setReviewTabBadge(state, text) {
+        if (!tabReviewBadge) return;
+        if (!state || state === 'hidden') {
+            tabReviewBadge.style.display = 'none';
+            return;
+        }
+        tabReviewBadge.className = `tab-badge ${state}`;
+        tabReviewBadge.textContent = text || '• Chờ duyệt';
+        tabReviewBadge.style.display = 'inline-flex';
+    }
+
+    function getShortVoiceDisplayName() {
+        if (!elevenVoiceIdSelect || !elevenVoiceIdSelect.value) return '';
+        const meta = elevenVoicesMap.get(elevenVoiceIdSelect.value);
+        if (meta && meta.name) return meta.name;
+        const opt = elevenVoiceIdSelect.selectedOptions && elevenVoiceIdSelect.selectedOptions[0];
+        if (!opt) return '';
+        return opt.textContent.replace(/\s*\([^)]*\)\s*$/g, '').trim();
+    }
+
+    function syncQuickOverviewBar() {
+        const currentModel = (modelNameInput && modelNameInput.value.trim()) ? modelNameInput.value.trim() : 'gemini-3.8-flash';
+        if (headerBadge) headerBadge.textContent = currentModel;
+        if (quickGeminiModel) quickGeminiModel.textContent = currentModel;
+
+        const isCreative = !personaModeSelect || personaModeSelect.value === 'us_senior_diy';
+        if (quickPersonaName) {
+            quickPersonaName.textContent = isCreative ? 'Creative Inventions' : 'Standard Action';
+        }
+
+        const ttsOn = enableElevenTts ? enableElevenTts.checked : true;
+        const voiceName = getShortVoiceDisplayName();
+
+        if (quickElevenToggle) {
+            quickElevenToggle.checked = ttsOn;
+        }
+        if (elevenToggleStatusText) {
+            elevenToggleStatusText.textContent = ttsOn ? 'Đang bật' : 'Đang tắt';
+            elevenToggleStatusText.style.color = ttsOn ? '#c4b5fd' : '#8f9cad';
+        }
+        if (quickElevenVoice) {
+            if (!ttsOn) {
+                quickElevenVoice.textContent = 'Đang tắt Voice';
+            } else {
+                quickElevenVoice.textContent = voiceName || 'Chưa chọn giọng';
+            }
+        }
+        if (headerElevenBadge) {
+            headerElevenBadge.classList.toggle('off', !ttsOn);
+            if (!ttsOn) {
+                headerElevenBadge.textContent = '🎙️ Voice: Tắt';
+            } else {
+                headerElevenBadge.textContent = voiceName ? `🎙️ ${voiceName}` : '🎙️ Voice: Bật';
+            }
+        }
+    }
+
+    function renderChaptersTab(chapters, timelineOffsetSec = 0) {
+        latestVideoChapters = Array.isArray(chapters) ? chapters : [];
+        latestTimelineOffsetSec = Number(timelineOffsetSec) || 0;
+
+        if (chaptersSubPillCount) {
+            chaptersSubPillCount.textContent = String(latestVideoChapters.length);
+        }
+        if (btnCopyChapters) {
+            btnCopyChapters.disabled = latestVideoChapters.length === 0;
+        }
+        if (btnReinsertChapterMarkers) {
+            btnReinsertChapterMarkers.disabled = latestVideoChapters.length === 0;
+        }
+        if (!chaptersListContainer) return;
+
+        if (latestVideoChapters.length === 0) {
+            chaptersListContainer.innerHTML = '<div class="chapters-empty-note">Chưa có danh sách Chapters nào. Hãy chạy quy trình ở tab 🚀 Chạy &amp; Tiến trình.</div>';
+            return;
+        }
+
+        chaptersListContainer.innerHTML = '';
+        const frag = document.createDocumentFragment();
+        latestVideoChapters.forEach((ch) => {
+            const row = document.createElement('div');
+            row.className = 'chapter-row';
+
+            const timePill = document.createElement('span');
+            timePill.className = 'chapter-time-pill';
+            timePill.textContent = formatSecondsToMMSS(ch.startSec);
+
+            const titleSpan = document.createElement('span');
+            titleSpan.className = 'chapter-title-text';
+            titleSpan.textContent = ch.title;
+
+            row.appendChild(timePill);
+            row.appendChild(titleSpan);
+            frag.appendChild(row);
+        });
+        chaptersListContainer.appendChild(frag);
     }
 
     function updateElevenSliderReadouts() {
@@ -394,8 +562,10 @@ GUIDELINES:
     }
 
     function updateElevenEnabledUI() {
-        if (!elevenSectionBody || !enableElevenTts) return;
-        elevenSectionBody.classList.toggle('tts-disabled', !enableElevenTts.checked);
+        if (elevenSectionBody && enableElevenTts) {
+            elevenSectionBody.classList.toggle('tts-disabled', !enableElevenTts.checked);
+        }
+        syncQuickOverviewBar();
     }
 
     function getElevenVoiceSettings() {
@@ -1094,23 +1264,108 @@ GUIDELINES:
         });
     }
 
-    // Script Review Modal Event Listeners
+    // 4-Tab Navigation & Quick Overview Listeners
+    document.querySelectorAll('.main-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const tab = btn.getAttribute('data-tab');
+            if (tab) switchMainTab(tab);
+        });
+    });
+
+    if (headerElevenBadge) {
+        headerElevenBadge.addEventListener('click', () => switchMainTab('voice'));
+    }
+    if (quickChipModel) {
+        quickChipModel.addEventListener('click', () => switchMainTab('settings'));
+    }
+    if (quickChipPersona) {
+        quickChipPersona.addEventListener('click', () => switchMainTab('settings'));
+    }
+    if (quickChipVoice) {
+        quickChipVoice.addEventListener('click', () => switchMainTab('voice'));
+    }
+    if (btnQuickJumpVoice) {
+        btnQuickJumpVoice.addEventListener('click', () => switchMainTab('voice'));
+    }
+    if (btnQuickJumpSettings) {
+        btnQuickJumpSettings.addEventListener('click', () => switchMainTab('settings'));
+    }
+    if (btnEmptyGoRun) {
+        btnEmptyGoRun.addEventListener('click', () => switchMainTab('run'));
+    }
+    if (quickElevenToggle) {
+        quickElevenToggle.addEventListener('change', () => {
+            if (enableElevenTts) {
+                enableElevenTts.checked = quickElevenToggle.checked;
+            }
+            updateElevenEnabledUI();
+            saveSettings();
+        });
+    }
+    if (subTabScriptBtn) {
+        subTabScriptBtn.addEventListener('click', () => switchReviewSubTab('script'));
+    }
+    if (subTabChaptersBtn) {
+        subTabChaptersBtn.addEventListener('click', () => switchReviewSubTab('chapters'));
+    }
+
+    if (btnCopyChapters) {
+        btnCopyChapters.addEventListener('click', () => {
+            if (!latestVideoChapters || latestVideoChapters.length === 0) return;
+            const text = formatChaptersTextFile(latestVideoChapters);
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).catch(() => {});
+            } else {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+            }
+            const orig = btnCopyChapters.textContent;
+            btnCopyChapters.textContent = '✓ Đã copy Chapters';
+            setTimeout(() => { btnCopyChapters.textContent = orig; }, 1400);
+        });
+    }
+
+    if (btnReinsertChapterMarkers) {
+        btnReinsertChapterMarkers.addEventListener('click', async () => {
+            if (!latestVideoChapters || latestVideoChapters.length === 0) return;
+            btnReinsertChapterMarkers.disabled = true;
+            try {
+                const chaptersJsonEscaped = JSON.stringify(latestVideoChapters).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+                const chRes = await callExtendScript(
+                    `insertChapterMarkersToTimeline("${chaptersJsonEscaped}", ${latestTimelineOffsetSec})`
+                );
+                if (chRes && chRes.success) {
+                    addLog(`📍 ${chRes.message}`, "success");
+                    const orig = btnReinsertChapterMarkers.textContent;
+                    btnReinsertChapterMarkers.textContent = '✓ Đã gắn Markers';
+                    setTimeout(() => { btnReinsertChapterMarkers.textContent = orig; }, 1600);
+                } else {
+                    addLog(`⚠️ Không thể gắn Chapter Markers: ${(chRes && (chRes.error || chRes.message)) || 'Lỗi Premiere'}`, "warning");
+                }
+            } catch (err) {
+                addLog(`❌ Lỗi gắn lại Chapter Markers: ${err.message}`, "error");
+            } finally {
+                btnReinsertChapterMarkers.disabled = latestVideoChapters.length === 0;
+            }
+        });
+    }
+
+    // Script Review Tab Controls
     if (btnReopenReviewModal) {
         btnReopenReviewModal.addEventListener('click', () => {
-            if (activeReviewSession && scriptReviewModal) {
-                scriptReviewModal.style.display = 'flex';
-                if (reviewModalAlert) reviewModalAlert.style.display = 'none';
-                resizeAllReviewTextareas();
-            }
+            switchMainTab('review');
+            switchReviewSubTab('script');
+            if (reviewModalAlert) reviewModalAlert.style.display = 'none';
         });
     }
 
     if (btnReviewMinimize) {
         btnReviewMinimize.addEventListener('click', () => {
-            if (scriptReviewModal) scriptReviewModal.style.display = 'none';
-            if (btnReopenReviewModal && activeReviewSession) {
-                btnReopenReviewModal.style.display = 'flex';
-            }
+            switchMainTab('run');
         });
     }
 
@@ -1879,6 +2134,7 @@ GUIDELINES:
         if (elevenVoiceCountTag) {
             elevenVoiceCountTag.textContent = `${myVoices.length + premadeVoices.length} giọng`;
         }
+        syncQuickOverviewBar();
     }
 
     function populateElevenModelsDropdown(modelsList, preferredModelId = '') {
@@ -3816,9 +4072,15 @@ ${JSON.stringify(condensedScript)}`;
         if (action === 'cancel') {
             const resolver = activeReviewSession.resolve;
             activeReviewSession = null;
-            if (scriptReviewModal) scriptReviewModal.style.display = 'none';
             if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'none';
+            if (reviewStickyFooter) reviewStickyFooter.style.display = 'none';
+            if (reviewSessionPill) {
+                reviewSessionPill.textContent = '⏹️ Đã hủy duyệt';
+                reviewSessionPill.classList.remove('approved');
+            }
+            setReviewTabBadge('hidden');
             showReviewModalAlert('');
+            switchMainTab('run');
             resolver({ action: 'cancel', approvedSegments: [] });
             return;
         }
@@ -3844,12 +4106,12 @@ ${JSON.stringify(condensedScript)}`;
             const voiceId = elevenVoiceIdSelect ? elevenVoiceIdSelect.value : '';
 
             if (!elevenKey) {
-                showReviewModalAlert('⚠️ Bạn chưa nhập ElevenLabs API Key! Hãy nhấn nút ✕ góc trên để thu nhỏ bảng duyệt, nhập API Key & bấm "🔗 Kiểm tra & Tải Giọng", sau đó bấm "📝 Mở lại bảng duyệt kịch bản" để tiếp tục (hoặc chọn "Chỉ chèn Sub & Chapters").');
+                showReviewModalAlert('⚠️ Bạn chưa nhập ElevenLabs API Key! Hãy chuyển sang tab "🎙️ Giọng đọc" phía trên để nhập API Key & tải giọng, sau đó quay lại tab "📝 Duyệt & Chapters" để bấm Duyệt (hoặc chọn "Chỉ chèn Sub & Chapters").');
                 addLog('⚠️ Chưa có ElevenLabs API Key để sinh Voice.', 'warning');
                 return;
             }
             if (!voiceId) {
-                showReviewModalAlert('⚠️ Bạn chưa chọn Giọng đọc ElevenLabs! Hãy nhấn nút ✕ để thu nhỏ bảng duyệt, bấm "🔗 Kiểm tra & Tải Giọng" và chọn 1 giọng đọc, rồi bấm "📝 Mở lại bảng duyệt kịch bản".');
+                showReviewModalAlert('⚠️ Bạn chưa chọn Giọng đọc ElevenLabs! Hãy sang tab "🎙️ Giọng đọc" bấm "🔗 Kiểm tra & Tải Giọng" và chọn 1 giọng, rồi quay lại tab "📝 Duyệt & Chapters".');
                 addLog('⚠️ Chưa chọn Giọng đọc ElevenLabs.', 'warning');
                 return;
             }
@@ -3857,9 +4119,15 @@ ${JSON.stringify(condensedScript)}`;
 
         const resolver = activeReviewSession.resolve;
         activeReviewSession = null;
-        if (scriptReviewModal) scriptReviewModal.style.display = 'none';
         if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'none';
+        if (reviewStickyFooter) reviewStickyFooter.style.display = 'none';
+        if (reviewSessionPill) {
+            reviewSessionPill.textContent = `✅ Đã duyệt (${approvedSegments.length} câu)`;
+            reviewSessionPill.classList.add('approved');
+        }
+        setReviewTabBadge('hidden');
         showReviewModalAlert('');
+        switchMainTab('run');
         resolver({ action, approvedSegments });
     }
 
@@ -3882,6 +4150,10 @@ ${JSON.stringify(condensedScript)}`;
             });
 
             activeReviewSession = { items, resolve };
+
+            if (reviewSubPillCount) {
+                reviewSubPillCount.textContent = String(items.length);
+            }
 
             if (reviewListContainer) {
                 reviewListContainer.innerHTML = '';
@@ -3960,12 +4232,22 @@ ${JSON.stringify(condensedScript)}`;
             showReviewModalAlert('');
             updateReviewStats();
 
-            if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'flex';
-            if (scriptReviewModal) {
-                scriptReviewModal.style.display = 'flex';
-                if (reviewListContainer) reviewListContainer.scrollTop = 0;
-                requestAnimationFrame(() => resizeAllReviewTextareas());
+            if (reviewEmptyState) reviewEmptyState.style.display = 'none';
+            if (scriptReviewModal) scriptReviewModal.style.display = 'flex';
+            if (reviewStickyFooter) reviewStickyFooter.style.display = 'flex';
+            if (reviewSessionPill) {
+                reviewSessionPill.textContent = '⏸️ Đang chờ duyệt';
+                reviewSessionPill.classList.remove('approved');
             }
+            if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'inline-flex';
+            setReviewTabBadge('waiting', '• Chờ duyệt');
+
+            // Tự động chuyển sang Tab 2 (Duyệt & Chapters) để người dùng duyệt rộng rãi
+            switchReviewSubTab('script');
+            switchMainTab('review');
+            const tabPanelReview = document.getElementById('tabPanelReview');
+            if (tabPanelReview) tabPanelReview.scrollTop = 0;
+            requestAnimationFrame(() => resizeAllReviewTextareas());
         });
     }
 
@@ -4269,9 +4551,12 @@ ${JSON.stringify(condensedScript)}`;
         const apiKey = apiKeyInput.value.trim();
         if (!apiKey) {
             addLog("Lỗi: Vui lòng nhập Google Gemini API Key!", "error");
+            switchMainTab('settings');
             apiKeyInput.focus();
             return;
         }
+
+        switchMainTab('run');
 
         const selectedLanguage = targetLanguageSelect.value === 'custom'
             ? (customLanguageInput.value.trim() || 'Tiếng Việt')
@@ -4363,6 +4648,7 @@ ${JSON.stringify(condensedScript)}`;
             const videoChapters = await generateVideoChapters(
                 refinedSrt, storyContextValue, selectedLanguage, apiKey, modelCandidates, effectiveTotalDuration
             );
+            renderChaptersTab(videoChapters, effectiveTimelineInsertStartSec);
             ProgressTracker.completeStage('step3', videoChapters.length > 0 ? `Chapters (${videoChapters.length})` : 'Chapters (0)');
             if (videoChapters.length > 0) {
                 addLog(`✅ Đã tạo ${videoChapters.length} Chapters: ${videoChapters.map(c => `${formatSecondsToMMSS(c.startSec)} ${c.title}`).join(' | ')}`, "success");
@@ -4547,8 +4833,9 @@ ${JSON.stringify(condensedScript)}`;
             addLog(`❌ LỖI: ${err.message}`, "error");
         } finally {
             activeReviewSession = null;
-            if (scriptReviewModal) scriptReviewModal.style.display = 'none';
+            setReviewTabBadge('hidden');
             if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'none';
+            if (reviewStickyFooter) reviewStickyFooter.style.display = 'none';
 
             for (const resFile of uploadedFileResources) {
                 if (resFile && resFile.name) {
