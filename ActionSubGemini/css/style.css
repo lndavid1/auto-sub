@@ -1507,6 +1507,23 @@ textarea {
     border-color: #5a677e;
 }
 
+.btn-toggle-vi {
+    margin-left: auto;
+    border-color: #3d4657;
+    color: #9ba8bc;
+}
+
+.btn-toggle-vi.active {
+    background: rgba(59, 130, 246, 0.2);
+    border-color: rgba(59, 130, 246, 0.65);
+    color: #bfdbfe;
+}
+
+.btn-toggle-vi.active:hover {
+    background: rgba(59, 130, 246, 0.3);
+    border-color: #60a5fa;
+}
+
 .review-list-wrap {
     padding: 14px 16px;
     display: flex;
@@ -1634,6 +1651,53 @@ textarea {
 .review-textarea:focus {
     border-color: #8b5cf6;
     box-shadow: 0 0 0 2.5px rgba(139, 92, 246, 0.22);
+}
+
+.review-en-block {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.review-lang-label {
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.review-lang-label.en {
+    color: #93c5fd;
+}
+
+.review-lang-label.vi {
+    color: #8ab4f8;
+}
+
+.review-vi-box {
+    background: #171b22;
+    border: 1px solid #282f3c;
+    border-left: 2px solid #3b82f6;
+    border-radius: 5px;
+    padding: 7px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.review-vi-text {
+    font-size: 12.5px;
+    line-height: 1.48;
+    color: #b4c0d3;
+    user-select: text;
+    word-break: break-word;
+}
+
+.review-list-wrap.hide-vi-ref .review-vi-box {
+    display: none;
 }
 
 .review-modal-alert {
