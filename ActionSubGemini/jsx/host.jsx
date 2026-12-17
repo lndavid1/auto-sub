@@ -69,55 +69,96 @@ function findItemInProject(rootItem, targetPath, targetName) {
 }
 
 /**
- * Tính thời lượng thực tế (giây) của Active Sequence từ activeSeq.end (Ticks) và điểm cuối của tất cả clip
+ * Quy đổi đối tượng Time của Premiere sang giây chính xác từ ticks (ticks / 254016000000)
  */
-function getSequenceRealDurationSeconds(activeSeq) {
-    if (!activeSeq) return 0;
+function timeObjToSecondsExact(timeObj) {
     var TICKS_PER_SECOND = 254016000000;
-    var seqEndSec = 0;
-
+    if (!timeObj) return null;
     try {
-        if (activeSeq.end !== undefined && activeSeq.end !== null) {
-            if (typeof activeSeq.end === 'object' && activeSeq.end.seconds !== undefined) {
-                seqEndSec = Number(activeSeq.end.seconds) || 0;
-            } else {
-                var endTicks = Number(activeSeq.end);
-                var zeroTicks = (activeSeq.zeroPoint !== undefined && activeSeq.zeroPoint !== null) ? Number(activeSeq.zeroPoint) : 0;
-                if (!isNaN(endTicks) && endTicks > 0) {
-                    if (endTicks > 10000000) {
-                        seqEndSec = (endTicks - (isNaN(zeroTicks) ? 0 : zeroTicks)) / TICKS_PER_SECOND;
-                    } else {
-                        seqEndSec = endTicks;
-                    }
-                }
+        if (timeObj.ticks !== undefined && timeObj.ticks !== null && String(timeObj.ticks).length > 0) {
+            var tickNum = Number(timeObj.ticks);
+            if (!isNaN(tickNum)) {
+                return tickNum / TICKS_PER_SECOND;
             }
         }
     } catch (e) {}
-
-    // Quét thêm điểm kết thúc lớn nhất của mọi Video/Audio track để đảm bảo chính xác 100%
-    var maxTrackEndSec = 0;
     try {
-        if (activeSeq.videoTracks) {
-            for (var t = 0; t < activeSeq.videoTracks.numTracks; t++) {
-                var vTrack = activeSeq.videoTracks[t];
-                if (vTrack && vTrack.clips && vTrack.clips.numItems > 0) {
-                    for (var c = 0; c < vTrack.clips.numItems; c++) {
-                        var clip = vTrack.clips[c];
-                        if (clip && clip.end && clip.end.seconds !== undefined) {
-                            var cEnd = Number(clip.end.seconds) || 0;
-                            if (cEnd > maxTrackEndSec) maxTrackEndSec = cEnd;
-                        }
+        if (timeObj.seconds !== undefined && timeObj.seconds !== null) {
+            var secNum = Number(timeObj.seconds);
+            if (!isNaN(secNum)) {
+                return secNum;
+            }
+        }
+    } catch (e2) {}
+    return null;
+}
+
+/**
+ * Tính chính xác thời lượng thực (sequenceDurationSec) của Active Sequence:
+ * = khoảng thời gian từ điểm bắt đầu clip đầu tiên đến điểm kết thúc clip video/audio cuối cùng (quy đổi từ ticks / 254016000000),
+ * tuyệt đối không lấy khoảng trống thừa phía sau clip cuối cùng.
+ */
+function getSequenceRealBoundsSeconds(activeSeq) {
+    var result = { minStartSec: 0, maxEndSec: 0, durationSec: 0, foundClips: false };
+    if (!activeSeq) return result;
+
+    var minStart = null;
+    var maxEnd = null;
+
+    function scanTrackCollection(tracks) {
+        if (!tracks) return;
+        for (var t = 0; t < tracks.numTracks; t++) {
+            var tr = tracks[t];
+            if (tr && tr.clips && tr.clips.numItems > 0) {
+                for (var c = 0; c < tr.clips.numItems; c++) {
+                    var clip = tr.clips[c];
+                    if (!clip) continue;
+                    var cStart = timeObjToSecondsExact(clip.start);
+                    var cEnd = timeObjToSecondsExact(clip.end);
+                    if (cStart !== null && cEnd !== null && cEnd > cStart) {
+                        if (minStart === null || cStart < minStart) minStart = cStart;
+                        if (maxEnd === null || cEnd > maxEnd) maxEnd = cEnd;
                     }
                 }
             }
         }
-    } catch (e2) {}
-
-    var finalDur = (seqEndSec > 0) ? seqEndSec : maxTrackEndSec;
-    if (maxTrackEndSec > finalDur) {
-        finalDur = maxTrackEndSec;
     }
-    return Math.round(finalDur * 1000) / 1000;
+
+    try { scanTrackCollection(activeSeq.videoTracks); } catch (e1) {}
+    try { scanTrackCollection(activeSeq.audioTracks); } catch (e2) {}
+
+    if (minStart !== null && maxEnd !== null && maxEnd > minStart) {
+        result.foundClips = true;
+        result.minStartSec = Math.max(0, Math.round(minStart * 1000) / 1000);
+        result.maxEndSec = Math.round(maxEnd * 1000) / 1000;
+        result.durationSec = Math.round((maxEnd - minStart) * 1000) / 1000;
+        return result;
+    }
+
+    // Fallback chỉ khi không đọc được clip nào từ track
+    var TICKS_PER_SECOND = 254016000000;
+    try {
+        if (activeSeq.end !== undefined && activeSeq.end !== null) {
+            var endSec = timeObjToSecondsExact(activeSeq.end);
+            if (endSec === null) {
+                var endTicks = Number(activeSeq.end);
+                var zeroTicks = (activeSeq.zeroPoint !== undefined && activeSeq.zeroPoint !== null) ? Number(activeSeq.zeroPoint) : 0;
+                if (!isNaN(endTicks) && endTicks > 0) {
+                    endSec = (endTicks > 10000000) ? ((endTicks - (isNaN(zeroTicks) ? 0 : zeroTicks)) / TICKS_PER_SECOND) : endTicks;
+                }
+            }
+            if (endSec !== null && endSec > 0) {
+                result.maxEndSec = Math.round(endSec * 1000) / 1000;
+                result.durationSec = result.maxEndSec;
+            }
+        }
+    } catch (e3) {}
+
+    return result;
+}
+
+function getSequenceRealDurationSeconds(activeSeq) {
+    return getSequenceRealBoundsSeconds(activeSeq).durationSec;
 }
 
 /**
@@ -177,10 +218,14 @@ function getSelectedClipInfo() {
                             if (mPath && mPath.length > 0) {
                                 var fileObj = new File(mPath);
                                 if (fileObj.exists) {
-                                    var srcIn = trackClip.inPoint ? Number(trackClip.inPoint.seconds) : 0;
-                                    var srcOut = trackClip.outPoint ? Number(trackClip.outPoint.seconds) : 0;
-                                    var seqStart = trackClip.start ? Number(trackClip.start.seconds) : 0;
-                                    var seqEnd = trackClip.end ? Number(trackClip.end.seconds) : 0;
+                                    var srcInVal = timeObjToSecondsExact(trackClip.inPoint);
+                                    var srcOutVal = timeObjToSecondsExact(trackClip.outPoint);
+                                    var seqStartVal = timeObjToSecondsExact(trackClip.start);
+                                    var seqEndVal = timeObjToSecondsExact(trackClip.end);
+                                    var srcIn = (srcInVal !== null) ? srcInVal : 0;
+                                    var srcOut = (srcOutVal !== null) ? srcOutVal : 0;
+                                    var seqStart = (seqStartVal !== null) ? seqStartVal : 0;
+                                    var seqEnd = (seqEndVal !== null) ? seqEndVal : 0;
                                     var durSec = (seqEnd > seqStart) ? (seqEnd - seqStart) : ((srcOut > srcIn) ? (srcOut - srcIn) : 0);
 
                                     var clipData = {
@@ -238,18 +283,23 @@ function getSelectedClipInfo() {
                 }
 
                 var spanDuration = (maxEnd > minStart) ? (maxEnd - minStart) : totalTimelineDuration;
-                var seqRealDurSec = getSequenceRealDurationSeconds(activeSeq);
-                var effectiveTotalDuration = (seqRealDurSec > spanDuration) ? seqRealDurSec : spanDuration;
-                var firstClipStartSec = Math.max(0, Math.round(minStart * 1000) / 1000);
+                var seqBounds = getSequenceRealBoundsSeconds(activeSeq);
+                var sequenceDurationSec = (seqBounds.foundClips && seqBounds.durationSec > 0)
+                    ? seqBounds.durationSec
+                    : (Math.round(spanDuration * 1000) / 1000);
+                var firstClipStartSec = (seqBounds.foundClips)
+                    ? seqBounds.minStartSec
+                    : Math.max(0, Math.round(minStart * 1000) / 1000);
 
                 return JSON.stringify({
                     success: true,
                     hasActiveSequence: true,
                     sourceType: "timeline_all",
                     sequenceName: activeSeq.name,
-                    sequenceDurationSeconds: Math.round(effectiveTotalDuration * 1000) / 1000,
+                    sequenceDurationSec: sequenceDurationSec,
+                    sequenceDurationSeconds: sequenceDurationSec,
                     totalClips: collectedClips.length,
-                    totalDurationSeconds: Math.round(effectiveTotalDuration * 1000) / 1000,
+                    totalDurationSeconds: sequenceDurationSec,
                     firstClipStartSeconds: firstClipStartSec,
                     clips: collectedClips,
                     mediaPath: collectedClips[0].mediaPath,
