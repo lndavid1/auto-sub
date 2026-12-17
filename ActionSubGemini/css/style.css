@@ -635,6 +635,16 @@ textarea {
     letter-spacing: 0.4px;
     font-weight: 700;
     color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.quick-model-inline {
+    color: #a78bfa;
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 800;
 }
 
 .quick-chip-val {
@@ -1880,6 +1890,16 @@ textarea {
     background: rgba(139, 92, 246, 0.22);
     padding: 2px 8px;
     border-radius: 4px;
+}
+
+.eleven-model-desc {
+    font-size: 11.5px;
+    color: #b7c2d4;
+    background: rgba(139, 92, 246, 0.08);
+    border-left: 2.5px solid #8b5cf6;
+    padding: 5px 9px;
+    border-radius: 0 5px 5px 0;
+    line-height: 1.4;
 }
 
 .eleven-section-body {
