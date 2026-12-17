@@ -1851,21 +1851,88 @@ GUIDELINES:
     }
 
     // ==========================================
-    // BƯỚC 1B: CẮT PHÂN ĐOẠN 90 GIÂY (GỘP ĐUÔI NGẮN < 30S VÀO ĐOẠN KẾ CUỐI)
+    // BƯỚC 1B: CẮT PHÂN ĐOẠN 90 GIÂY (GỘP ĐUÔI NGẮN < 30S + ĐỐT ĐỒNG HỒ TIMECODE)
     // ==========================================
-    async function extractSingleChunkVideo(masterVideoPath, startSec, durationSec, chunkPath) {
+    let drawtextUnavailableWarned = false;
+    let drawtextSupportedCache = null; // null = chưa thử, true/false
+
+    function buildChunkVideoFilter(withTimecodeBurnIn) {
+        const baseFilter = 'setpts=PTS-STARTPTS,scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2,fps=10';
+        if (!withTimecodeBurnIn) return baseFilter;
+        // Cú pháp drawtext chuẩn Windows (truyền mảng args qua spawn) đốt đồng hồ cục bộ HH:MM:SS vào góc trên trái
+        return `${baseFilter},drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='%{pts\\:hms}':x=8:y=8:fontsize=24:fontcolor=yellow:box=1:boxcolor=black@0.85`;
+    }
+
+    async function trimProxyVideoToDuration(sourceVideoPath, targetDurationSec, tempFilesTracker) {
+        const tempDir = getSafeWorkDir();
+        const trimmedPath = path.join(tempDir, `trimmed_proxy_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.mp4`);
+        tempFilesTracker.push(trimmedPath);
+
+        // Thử stream copy cực nhanh trước, nếu lỗi thì re-encode chuẩn yuv420p
+        try {
+            await runFfmpegCommand([
+                '-y',
+                '-i', sourceVideoPath,
+                '-t', Number(targetDurationSec).toFixed(3),
+                '-c', 'copy',
+                '-avoid_negative_ts', 'make_zero',
+                '-movflags', '+faststart',
+                trimmedPath
+            ]);
+            if (fs.existsSync(trimmedPath) && fs.statSync(trimmedPath).size >= 1024) {
+                return trimmedPath;
+            }
+        } catch (eCopy) {}
+
         await runFfmpegWithEncoder((useNvenc) => {
             const args = [
                 '-y',
-                '-ss', Number(startSec || 0).toFixed(3),
-                '-t', Number(durationSec || 90).toFixed(3),
-                '-i', masterVideoPath,
-                '-vf', 'setpts=PTS-STARTPTS,scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2,fps=10'
+                '-i', sourceVideoPath,
+                '-t', Number(targetDurationSec).toFixed(3),
+                '-vf', buildChunkVideoFilter(false)
             ];
             args.push(...getEncoderParams(useNvenc));
-            args.push('-pix_fmt', 'yuv420p', '-g', '20', '-an', '-movflags', '+faststart', chunkPath);
+            args.push('-pix_fmt', 'yuv420p', '-g', '20', '-avoid_negative_ts', 'make_zero', '-an', '-movflags', '+faststart', trimmedPath);
             return args;
         });
+
+        if (!fs.existsSync(trimmedPath) || fs.statSync(trimmedPath).size < 1024) {
+            return sourceVideoPath;
+        }
+        return trimmedPath;
+    }
+
+    async function extractSingleChunkVideo(masterVideoPath, startSec, durationSec, chunkPath) {
+        const runExtract = async (useClockOverlay) => {
+            await runFfmpegWithEncoder((useNvenc) => {
+                const args = [
+                    '-y',
+                    '-ss', Number(startSec || 0).toFixed(3),
+                    '-t', Number(durationSec || 90).toFixed(3),
+                    '-i', masterVideoPath,
+                    '-vf', buildChunkVideoFilter(useClockOverlay)
+                ];
+                args.push(...getEncoderParams(useNvenc));
+                args.push('-pix_fmt', 'yuv420p', '-g', '20', '-avoid_negative_ts', 'make_zero', '-an', '-movflags', '+faststart', chunkPath);
+                return args;
+            });
+        };
+
+        if (drawtextSupportedCache !== false) {
+            try {
+                await runExtract(true);
+                drawtextSupportedCache = true;
+                return;
+            } catch (drawErr) {
+                drawtextSupportedCache = false;
+                if (!drawtextUnavailableWarned) {
+                    drawtextUnavailableWarned = true;
+                    addLog(`⚠️ FFmpeg không hỗ trợ drawtext/font Arial (${String(drawErr.message || drawErr).slice(0, 120)}). Tự động fallback cắt phân đoạn không đốt đồng hồ để tiếp tục an toàn.`, "warning");
+                }
+            }
+        }
+
+        await runExtract(false);
     }
 
     async function segmentVideoIntoChunks(masterVideoPath, totalDuration, chunkDuration = 90, tempFilesTracker) {
@@ -1900,7 +1967,7 @@ GUIDELINES:
             idx++;
         }
 
-        addLog(`Đang tách video (${formatSecondsToMMSS(masterDurationSec)}) thành ${plannedWindows.length} phân đoạn chuẩn yuv420p (gộp đuôi < 30s)...`, "info");
+        addLog(`Đang tách video (${formatSecondsToMMSS(masterDurationSec)}) thành ${plannedWindows.length} phân đoạn chuẩn yuv420p + đốt đồng hồ Timecode (gộp đuôi < 30s)...`, "info");
         setProgress(20, true);
 
         const rawChunkFiles = [];
@@ -1924,19 +1991,19 @@ GUIDELINES:
             }
         }
 
-        // Đo thời lượng thực tế của từng chunk bằng ffprobe để tính offset cộng dồn chuẩn xác
-        const actualDurationSec = [];
+        // BẮT BUỘC đo realDurationSec của TỪNG file chunk bằng ffprobe và tính bảng offset cộng dồn chuẩn xác
+        const chunkRealDurations = [];
         const chunkOffsets = [];
         const chunkItems = [];
 
         for (let i = 0; i < rawChunkFiles.length; i++) {
             const item = rawChunkFiles[i];
-            let measuredDur = await getActualVideoDurationSec(item.chunkPath);
-            if (!measuredDur || measuredDur <= 0) {
-                measuredDur = item.planDurationSec;
+            let realDurationSec = await getActualVideoDurationSec(item.chunkPath);
+            if (!realDurationSec || realDurationSec <= 0) {
+                realDurationSec = item.planDurationSec;
             }
-            actualDurationSec[i] = measuredDur;
-            chunkOffsets[i] = (i === 0) ? 0 : (chunkOffsets[i - 1] + actualDurationSec[i - 1]);
+            chunkRealDurations[i] = realDurationSec;
+            chunkOffsets[i] = (i === 0) ? 0 : (chunkOffsets[i - 1] + chunkRealDurations[i - 1]);
 
             chunkItems.push({
                 chunkIndex: i,
@@ -1944,12 +2011,13 @@ GUIDELINES:
                 planStartSec: item.planStartSec,
                 planDurationSec: item.planDurationSec,
                 startSec: chunkOffsets[i],
-                durationSec: actualDurationSec[i],
-                actualDurationSec: actualDurationSec[i],
+                durationSec: chunkRealDurations[i],
+                actualDurationSec: chunkRealDurations[i],
+                realDurationSec: chunkRealDurations[i],
                 offsetSec: chunkOffsets[i]
             });
 
-            addLog(`📏 Phân đoạn ${i + 1}/${rawChunkFiles.length}: Dài ${actualDurationSec[i].toFixed(2)}s (${formatSecondsToMMSS(chunkOffsets[i])} ➔ ${formatSecondsToMMSS(chunkOffsets[i] + actualDurationSec[i])})`, "dim");
+            addLog(`📏 Phân đoạn ${i + 1}/${rawChunkFiles.length}: offset ${formatSecondsToMMSS(chunkOffsets[i])} → ${formatSecondsToMMSS(chunkOffsets[i] + chunkRealDurations[i])} (thực tế ${chunkRealDurations[i].toFixed(1)}s)`, "dim");
         }
 
         return chunkItems;
@@ -1968,18 +2036,40 @@ GUIDELINES:
         if (durationSec !== undefined && durationSec > 0) args.push('-t', String(durationSec));
         args.push(
             '-i', sourcePath,
-            '-vf', 'setpts=PTS-STARTPTS,scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2,fps=10',
+            '-vf', buildChunkVideoFilter(drawtextSupportedCache !== false),
             '-c:v', 'libx264',
             '-preset', 'veryfast',
             '-crf', '26',
             '-pix_fmt', 'yuv420p',
             '-g', '20',
+            '-avoid_negative_ts', 'make_zero',
             '-an',
             '-movflags', '+faststart',
             fallbackPath
         );
 
-        await runFfmpegCommand(args);
+        try {
+            await runFfmpegCommand(args);
+        } catch (errFb) {
+            // Fallback không có drawtext nếu gặp lỗi filter
+            const plainArgs = ['-y'];
+            if (startSec !== undefined && startSec > 0) plainArgs.push('-ss', String(startSec));
+            if (durationSec !== undefined && durationSec > 0) plainArgs.push('-t', String(durationSec));
+            plainArgs.push(
+                '-i', sourcePath,
+                '-vf', buildChunkVideoFilter(false),
+                '-c:v', 'libx264',
+                '-preset', 'veryfast',
+                '-crf', '26',
+                '-pix_fmt', 'yuv420p',
+                '-g', '20',
+                '-avoid_negative_ts', 'make_zero',
+                '-an',
+                '-movflags', '+faststart',
+                fallbackPath
+            );
+            await runFfmpegCommand(plainArgs);
+        }
 
         if (!fs.existsSync(fallbackPath) || fs.statSync(fallbackPath).size < 1024) {
             throw new Error("File nén dự phòng không hợp lệ hoặc dưới 1KB.");
@@ -2824,15 +2914,20 @@ GUIDELINES:
     async function generateChunkContent(fileUri, apiKey, systemInstruction, language, modelName, durationSec, chunkIdx = 0, totalChunks = 1, storyContext = '') {
         const cleanModel = resolvePrimaryModel(modelName);
         const generateUrl = `https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent?key=${apiKey}`;
-        const formattedDuration = formatSecondsToMMSS(durationSec);
+        const realDur = Math.max(0.5, Number(durationSec) || 0);
+        const formattedDuration = formatSecondsToMMSS(realDur);
         const currentPersona = personaModeSelect ? personaModeSelect.value : 'standard';
 
         const contextInfo = (storyContext && storyContext.trim().length > 0)
             ? `\nChủ đề của video: ${storyContext.trim()}.`
             : '';
 
-        const chunkPositionInfo = `\nĐây là Phân đoạn ${chunkIdx + 1}/${totalChunks} của video (thời lượng phân đoạn này: 00:00 đến ${formattedDuration}, tương ứng ${durationSec.toFixed(2)} giây).${contextInfo}
-Hãy quan sát trung thực toàn bộ các hành động, thao tác tay và dụng cụ diễn ra trên khung hình từ giây 00:00 đến ${formattedDuration} và tạo phụ đề .srt chuẩn xác với mốc thời gian của từng hành động (tất cả timestamps phải nằm trong khoảng 00:00:00,000 đến ${formattedDuration}).`;
+        const strictClockHeader =
+`Đoạn video này dài CHÍNH XÁC ${realDur.toFixed(1)} giây (từ 00:00 đến ${formattedDuration}).
+Góc trên bên trái khung hình có hiển thị đồng hồ Timecode chạy theo thời gian thực (HH:MM:SS). Hãy ĐỌC TRỰC TIẾP đồng hồ đó để ghi mốc thời gian chính xác cho từng hành động. TUYỆT ĐỐI KHÔNG tạo bất kỳ mốc thời gian nào lớn hơn ${formattedDuration}!`;
+
+        const chunkPositionInfo = `\n${strictClockHeader}\nĐây là Phân đoạn ${chunkIdx + 1}/${totalChunks} của video.${contextInfo}
+Hãy quan sát trung thực toàn bộ các hành động, thao tác tay và dụng cụ diễn ra trên khung hình từ giây 00:00 đến ${formattedDuration} và tạo phụ đề .srt chuẩn xác với mốc thời gian của từng hành động (mọi timestamp bắt buộc nằm trong khoảng 00:00:00,000 đến ${formattedDuration}).`;
 
         let effectiveSystemInstruction = systemInstruction;
         if (currentPersona === 'us_senior_diy' && !effectiveSystemInstruction.includes('ROLE & TARGET AUDIENCE:')) {
@@ -2844,7 +2939,9 @@ Hãy quan sát trung thực toàn bộ các hành động, thao tác tay và d�
             : language;
 
         const userPromptText =
-`Watch all physical actions, tool operations, and practical steps in this ${Math.round(durationSec)}-second video clip (00:00 to ${formattedDuration}) and generate an accurate SubRip (.srt) subtitle file in ${targetLangDisplay}.${chunkPositionInfo}
+`${strictClockHeader}
+
+Watch all physical actions, tool operations, and practical steps in this ${realDur.toFixed(1)}-second video clip (00:00 to ${formattedDuration}) and generate an accurate SubRip (.srt) subtitle file in ${targetLangDisplay}.${chunkPositionInfo}
 Output ONLY the raw .srt content without any markdown code blocks.`;
 
         const requestBody = JSON.stringify({
@@ -3023,7 +3120,7 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
      * - Đảm bảo 100% dãy timestamp tăng dần tuyệt đối (start[i] >= end[i-1], end[i] > start[i]),
      *   không bao giờ nhảy lùi thời gian hay đè chữ lên nhau.
      */
-    function sanitizeAndInterpolateTimestamps(segments) {
+    function sanitizeAndInterpolateTimestamps(segments, maxTotalDurationSec = 0) {
         if (!Array.isArray(segments) || segments.length === 0) return [];
 
         const tcRegex = /(\d{2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}[,.]\d{3})/;
@@ -3110,11 +3207,15 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
                         }
                     }
                 } else {
-                    // Cụm lỗi nằm ở cuối video -> chia đều mỗi câu DEFAULT_CUE_SEC nối tiếp
+                    // Cụm lỗi nằm ở cuối video -> chia đều vào khoảng còn lại (không vượt quá maxTotalDurationSec nếu có)
+                    const ceilingEnd = (maxTotalDurationSec > 0 && maxTotalDurationSec > anchorEndSec + 0.5)
+                        ? maxTotalDurationSec
+                        : (anchorEndSec + badCount * DEFAULT_CUE_SEC);
+                    const slotDur = Math.max(0.4, Math.min(DEFAULT_CUE_SEC, (ceilingEnd - anchorEndSec) / badCount));
                     let cursor = anchorEndSec;
                     for (let j = 0; j < badCount; j++) {
                         items[runStart + j].startSec = cursor;
-                        items[runStart + j].endSec = cursor + DEFAULT_CUE_SEC;
+                        items[runStart + j].endSec = cursor + slotDur;
                         cursor = items[runStart + j].endSec;
                     }
                 }
@@ -3149,10 +3250,22 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
             }
         }
 
-        // Bước 4: Xuất lại chuỗi timecode SRT chuẩn xác đến từng mili-giây
+        // Bước 4: Xuất lại chuỗi timecode SRT chuẩn xác đến từng mili-giây (chặn trần theo maxTotalDurationSec nếu có)
+        if (maxTotalDurationSec > 0 && items.length > 0) {
+            const lastItemEnd = items[items.length - 1].endSec;
+            if (lastItemEnd > maxTotalDurationSec) {
+                const scaleRatio = Math.max(0.1, (maxTotalDurationSec - 0.1) / lastItemEnd);
+                for (let k = 0; k < items.length; k++) {
+                    items[k].startSec *= scaleRatio;
+                    items[k].endSec = Math.min(maxTotalDurationSec, Math.max(items[k].startSec + 0.4, items[k].endSec * scaleRatio));
+                }
+            }
+        }
+
         const finalized = items.map((it, idx) => {
-            const startMs = Math.round(it.startSec * 1000);
-            const endMs = Math.max(startMs + 500, Math.round(it.endSec * 1000));
+            const maxAllowedMs = (maxTotalDurationSec > 0) ? Math.round(maxTotalDurationSec * 1000) : Infinity;
+            const startMs = Math.min(Math.max(0, maxAllowedMs - 500), Math.max(0, Math.round(it.startSec * 1000)));
+            const endMs = Math.min(maxAllowedMs, Math.max(startMs + 400, Math.round(it.endSec * 1000)));
             const tc = `${msToTimeStr(startMs)} --> ${msToTimeStr(endMs)}`;
             return {
                 id: idx + 1,
@@ -3227,7 +3340,7 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
      * - Áp dụng Anti-Cliché Blacklist, tâm thế người thợ tự tin nắm chắc bí quyết và temperature: 0.9 / topP: 0.95.
      * - Ghép phần "text" đã biên tập vào đúng "time" đã chuẩn hoá theo từng "id" (khoá cứng 100% ID & timestamp).
      */
-    async function unifyAndRefineStoryline(rawSrt, personaMode, storyContext, language, apiKey, modelCandidatesInput = ['gemini-3.8-flash']) {
+    async function unifyAndRefineStoryline(rawSrt, personaMode, storyContext, language, apiKey, modelCandidatesInput = ['gemini-3.8-flash'], maxTotalDurationSec = 0) {
         if (!rawSrt || !rawSrt.trim()) {
             throw new Error("Dữ liệu phụ đề từ Bước 1 rỗng, không thể biên tập ở Bước 2.");
         }
@@ -3237,8 +3350,8 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
             throw new Error("Không tìm thấy câu phụ đề hợp lệ nào từ Bước 1 để biên tập.");
         }
 
-        // Chuẩn hoá & nội suy toàn bộ timestamp (sửa triệt để lỗi trùng/nhảy ngược mốc thời gian)
-        const sourceItems = sanitizeAndInterpolateTimestamps(originalCues);
+        // Chuẩn hoá & nội suy toàn bộ timestamp (sửa triệt để lỗi trùng/nhảy ngược mốc thời gian & không vượt sequenceDurationSec)
+        const sourceItems = sanitizeAndInterpolateTimestamps(originalCues, maxTotalDurationSec);
 
         // Chỉ gửi { id, text } lên AI để biên tập phần câu chữ
         const payloadForAI = sourceItems.map(item => ({
@@ -3891,45 +4004,130 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
         }
     }
 
-    function normalizeChunkLocalTimecodes(chunkSrt, chunkOffsetSec, chunkDurationSec) {
+    function normalizeChunkLocalTimecodes(chunkSrt, chunkOffsetSec, chunkDurationSec, chunkIndex = 0) {
         const cues = parseSrtBlocksStrict(chunkSrt);
         if (cues.length === 0) return chunkSrt;
 
         const tcRegex = /(\d{2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}[,.]\d{3})/;
-        const maxChunkMs = Math.round((chunkDurationSec + 2) * 1000);
-        const offsetMs = Math.round(chunkOffsetSec * 1000);
+        const realDur = Math.max(1.0, Number(chunkDurationSec) || 1.0);
+        const hardCeilingSec = Math.max(0.5, realDur - 0.1);
 
         const items = cues.map((c) => {
             const m = c.timecode.match(tcRegex);
-            const startMs = m ? parseTimeToMs(m[1]) : 0;
-            const endMs = m ? parseTimeToMs(m[2]) : (startMs + 2500);
-            return { startMs, endMs, text: c.text };
+            let localStart = m ? (parseTimeToMs(m[1]) / 1000) : 0;
+            let localEnd = m ? (parseTimeToMs(m[2]) / 1000) : (localStart + 2.5);
+            if (localEnd <= localStart) localEnd = localStart + 1.5;
+            return { localStart, localEnd, text: c.text };
         });
 
-        // Nếu AI cộng sẵn offset vào chunk > 0 thì đưa về đồng hồ nội bộ 0..chunkDurationSec trước khi cộng chuẩn
-        if (chunkOffsetSec > 30 && items[0].startMs >= offsetMs - 3000) {
+        // Nếu AI cộng sẵn offset vào chunk > 0 thì đưa về đồng hồ cục bộ 0..realDur trước khi hậu kiểm
+        if (chunkOffsetSec > 30 && items[0].localStart >= chunkOffsetSec - 3.0) {
             for (const it of items) {
-                it.startMs = Math.max(0, it.startMs - offsetMs);
-                it.endMs = Math.max(it.startMs + 1500, it.endMs - offsetMs);
+                it.localStart = Math.max(0, it.localStart - chunkOffsetSec);
+                it.localEnd = Math.max(it.localStart + 1.0, it.localEnd - chunkOffsetSec);
             }
         }
 
-        const MIN_DUR_MS = 2000;
+        // HẬU KIỂM: Tìm maxLocalEnd lớn nhất trong chunk (trước khi cộng chunkOffsets[i])
+        let maxLocalEnd = 0;
+        for (const it of items) {
+            if (it.localEnd > maxLocalEnd) maxLocalEnd = it.localEnd;
+        }
+
+        // Nếu Gemini ảo giác vượt quá độ dài thật của chunk > 1.5s -> Tự động co chuẩn tỷ lệ về realDur
+        if (maxLocalEnd > realDur + 1.5) {
+            addLog(`⚠️ [Phân đoạn ${chunkIndex + 1}] AI trả mốc vượt thời lượng (${maxLocalEnd.toFixed(1)}s > ${realDur.toFixed(1)}s) → Tự động co chuẩn tỷ lệ về ${realDur.toFixed(1)}s`, "warning");
+            const ratio = Math.max(0.05, (realDur - 0.3) / maxLocalEnd);
+            for (const it of items) {
+                it.localStart *= ratio;
+                it.localEnd *= ratio;
+            }
+        }
+
+        // Chặn trần cứng lần cuối: localEnd <= realDur - 0.1 và đảm bảo không chồng lấn/nhảy ngược
         for (let i = 0; i < items.length; i++) {
             const it = items[i];
-            if (it.startMs > maxChunkMs - 800) {
-                it.startMs = Math.max(0, maxChunkMs - 2000);
+            it.localStart = Math.max(0, it.localStart);
+            if (i > 0 && it.localStart < items[i - 1].localEnd) {
+                if (it.localStart >= items[i - 1].localStart + 0.5) {
+                    items[i - 1].localEnd = it.localStart;
+                } else {
+                    it.localStart = items[i - 1].localEnd;
+                }
             }
-            const nextStart = (i < items.length - 1) ? items[i + 1].startMs : maxChunkMs;
-            if (it.endMs - it.startMs < MIN_DUR_MS) {
-                it.endMs = Math.min(it.startMs + MIN_DUR_MS, Math.max(it.startMs + 1000, nextStart - 80));
+            if (it.localStart > hardCeilingSec - 0.4) {
+                it.localStart = Math.max(0, hardCeilingSec - 0.8);
             }
-            if (it.endMs > maxChunkMs) {
-                it.endMs = maxChunkMs;
-            }
+            it.localEnd = Math.min(hardCeilingSec, Math.max(it.localStart + 0.4, it.localEnd));
         }
 
-        return items.map((it, idx) => `${idx + 1}\r\n${msToTimeStr(it.startMs)} --> ${msToTimeStr(it.endMs)}\r\n${it.text}`).join('\r\n\r\n') + '\r\n\r\n';
+        return items.map((it, idx) => {
+            const sMs = Math.max(0, Math.round(it.localStart * 1000));
+            const eMs = Math.min(Math.round(hardCeilingSec * 1000), Math.max(sMs + 350, Math.round(it.localEnd * 1000)));
+            return `${idx + 1}\r\n${msToTimeStr(sMs)} --> ${msToTimeStr(eMs)}\r\n${it.text}`;
+        }).join('\r\n\r\n') + '\r\n\r\n';
+    }
+
+    function clampSegmentsToSequenceDuration(segments, sequenceDurationSec) {
+        if (!Array.isArray(segments) || segments.length === 0 || !sequenceDurationSec || sequenceDurationSec <= 0) {
+            return segments || [];
+        }
+        const maxSec = Number(sequenceDurationSec);
+        let clampedCount = 0;
+
+        // Nếu câu cuối vượt trần sequenceDurationSec -> co chuẩn nhẹ toàn chuỗi hoặc chặn trần tuyệt đối
+        const lastEnd = segments.reduce((mx, s) => Math.max(mx, Number(s.endSec) || 0), 0);
+        const needScale = lastEnd > maxSec + 0.2;
+        const scaleRatio = needScale ? Math.max(0.1, (maxSec - 0.1) / lastEnd) : 1.0;
+
+        const out = segments.map((seg, idx) => {
+            let s = Math.max(0, (Number(seg.startSec) || 0) * scaleRatio);
+            let e = Math.max(s + 0.4, (Number(seg.endSec) || (s + 2.0)) * scaleRatio);
+
+            if (e > maxSec) {
+                e = maxSec;
+                clampedCount++;
+            }
+            if (s > e - 0.35) {
+                s = Math.max(0, e - 0.4);
+            }
+
+            const sMs = Math.round(s * 1000);
+            const eMs = Math.min(Math.round(maxSec * 1000), Math.max(sMs + 300, Math.round(e * 1000)));
+            return {
+                ...seg,
+                id: seg.id || (idx + 1),
+                startSec: sMs / 1000,
+                endSec: eMs / 1000,
+                timecode: `${msToTimeStr(sMs)} --> ${msToTimeStr(eMs)}`
+            };
+        });
+
+        if (needScale || clampedCount > 0) {
+            addLog(`🔒 Đã khóa trần tuyệt đối toàn bộ ${out.length} câu phụ đề trong giới hạn Sequence (${formatSecondsToMMSS(maxSec)} / ${maxSec.toFixed(2)}s).`, "warning");
+        }
+        return out;
+    }
+
+    function clampChaptersToSequenceDuration(chapters, sequenceDurationSec) {
+        if (!Array.isArray(chapters) || chapters.length === 0 || !sequenceDurationSec || sequenceDurationSec <= 0) {
+            return chapters || [];
+        }
+        const maxChapterStart = Math.max(0, sequenceDurationSec - 1.0);
+        const filtered = [];
+        for (const ch of chapters) {
+            if (!ch || !ch.title) continue;
+            const s = Math.max(0, Number(ch.startSec) || 0);
+            if (s > sequenceDurationSec) continue;
+            const clampedStart = Math.min(s, maxChapterStart);
+            if (filtered.length === 0 || clampedStart - filtered[filtered.length - 1].startSec >= 3) {
+                filtered.push({
+                    startSec: Math.round(clampedStart * 100) / 100,
+                    title: ch.title
+                });
+            }
+        }
+        return filtered;
     }
 
     // ==========================================
@@ -3943,26 +4141,42 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
         const activePrimary = Array.isArray(modelCandidates) ? modelCandidates[0] : modelCandidates;
 
         if (!shouldChunk) {
+            let singleUploadPath = masterVideoPath;
             const measuredMasterDur = await getActualVideoDurationSec(masterVideoPath);
-            const effectiveDuration = (measuredMasterDur && measuredMasterDur > 0) ? measuredMasterDur : totalDuration;
-            const singleRange = `00:00 ➔ ${formatSecondsToMMSS(effectiveDuration)}`;
+            let effectiveDuration = (measuredMasterDur && measuredMasterDur > 0) ? measuredMasterDur : totalDuration;
+
+            // Đốt đồng hồ Timecode cục bộ lên bản gửi AI cả với video ngắn <= 95s
+            if (useFfmpeg && await checkFfmpegAvailable()) {
+                const tempDir = getSafeWorkDir();
+                const burnedSinglePath = path.join(tempDir, `actionsub_chunk_000_${Date.now()}.mp4`);
+                tempFilesTracker.push(burnedSinglePath);
+                await extractSingleChunkVideo(masterVideoPath, 0, effectiveDuration, burnedSinglePath);
+                if (fs.existsSync(burnedSinglePath) && fs.statSync(burnedSinglePath).size >= 1024) {
+                    singleUploadPath = burnedSinglePath;
+                    const realSingleDur = await getActualVideoDurationSec(burnedSinglePath);
+                    if (realSingleDur > 0) effectiveDuration = realSingleDur;
+                }
+            }
+
+            const singleRange = `00:00 → ${formatSecondsToMMSS(effectiveDuration)}`;
+            addLog(`📏 Phân đoạn 1/1: offset 00:00 → ${formatSecondsToMMSS(effectiveDuration)} (thực tế ${effectiveDuration.toFixed(1)}s)`, "dim");
 
             ProgressTracker.completeStage('segment', 'Cắt 1 đoạn');
             ProgressTracker.initChunks(1, [singleRange]);
             ProgressTracker.startStage('step1', 'Đang chạy: Bước 1 - Quét AI (còn 1/1 phân đoạn)');
             ProgressTracker.updateChunk(0, 'running', '', { model: activePrimary, statusText: 'Đang upload video' });
 
-            addLog(`BƯỚC 1: Video dài ${effectiveDuration.toFixed(2)}s, gửi trực tiếp lên ${activePrimary}...`, "step");
+            addLog(`BƯỚC 1: Video dài ${effectiveDuration.toFixed(1)}s, gửi trực tiếp lên ${activePrimary}...`, "step");
             try {
                 const fallbackOptions = { sourcePath: masterVideoPath, startSec: 0, durationSec: effectiveDuration };
-                const { activeFile, uploadedFile } = await uploadAndActivateVideo(masterVideoPath, apiKey, fallbackOptions, tempFilesTracker);
+                const { activeFile, uploadedFile } = await uploadAndActivateVideo(singleUploadPath, apiKey, fallbackOptions, tempFilesTracker);
                 uploadedFileResources.push(uploadedFile);
 
                 const srtResult = await generateChunkWithRetry(
                     activeFile.uri, apiKey, systemPrompt, selectedLanguage, modelCandidates, effectiveDuration, 0, 1, storyContextValue
                 );
                 deleteGeminiFile(uploadedFile.name, apiKey);
-                const normalizedSingle = normalizeChunkLocalTimecodes(srtResult, 0, effectiveDuration);
+                const normalizedSingle = normalizeChunkLocalTimecodes(srtResult, 0, effectiveDuration, 0);
                 const singleCueCount = parseSrtBlocksStrict(normalizedSingle).length;
                 ProgressTracker.updateChunk(0, 'done', `${singleCueCount}c`, { statusText: `Hoàn tất (${singleCueCount} câu)` });
                 srtChunksResults.push({ chunkIndex: 0, srt: normalizedSingle });
@@ -4022,7 +4236,7 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
 
                     deleteGeminiFile(uploadedFile.name, apiKey);
 
-                    const normalizedLocalSrt = normalizeChunkLocalTimecodes(chunkRawSrt, exactChunkOffsetSec, actualDurationSec);
+                    const normalizedLocalSrt = normalizeChunkLocalTimecodes(chunkRawSrt, exactChunkOffsetSec, actualDurationSec, chunkIndex);
                     const shiftedSrt = shiftSrtTimecodes(normalizedLocalSrt, exactChunkOffsetSec);
                     const chunkCueCount = parseSrtBlocksStrict(shiftedSrt).length;
 
@@ -4887,11 +5101,26 @@ ${JSON.stringify(condensedScript)}`;
 
             addLog(`Sequence: "${clipInfo.sequenceName || clipInfo.name}" | Tổng thời lượng: ${formatSecondsToMMSS(totalDuration)}`, "info");
 
-            const masterVideoPath = await prepareMasterVideoForAI(clips, useFfmpeg, tempFilesTracker, clipInfo);
+            let masterVideoPath = await prepareMasterVideoForAI(clips, useFfmpeg, tempFilesTracker, clipInfo);
             const proxyElapsedSec = Math.max(1, Math.round((Date.now() - proxyStartMs) / 1000));
+
+            // ĐỐI CHIẾU THỜI LƯỢNG THỰC SEQUENCE PREMIERE VS VIDEO PROXY BẰNG FFPROBE
+            let proxyDurationSec = await getActualVideoDurationSec(masterVideoPath);
+            const sequenceDurationSec = Number(clipInfo.sequenceDurationSec || clipInfo.sequenceDurationSeconds || totalDuration) || proxyDurationSec;
+            addLog(`⏱️ Đối chiếu gốc: Sequence Premiere = ${formatSecondsToMMSS(sequenceDurationSec)} (${sequenceDurationSec.toFixed(2)}s) | Video Proxy = ${formatSecondsToMMSS(proxyDurationSec)} (${proxyDurationSec.toFixed(2)}s)`, "info");
+
+            if (sequenceDurationSec > 0 && proxyDurationSec > sequenceDurationSec + 1.0 && await checkFfmpegAvailable()) {
+                addLog(`✂️ Video Proxy dài hơn Sequence (${proxyDurationSec.toFixed(2)}s > ${sequenceDurationSec.toFixed(2)}s). Đang cắt gọn đuôi Proxy về đúng ${sequenceDurationSec.toFixed(2)}s trước khi chia phân đoạn...`, "warning");
+                masterVideoPath = await trimProxyVideoToDuration(masterVideoPath, sequenceDurationSec, tempFilesTracker);
+                proxyDurationSec = await getActualVideoDurationSec(masterVideoPath);
+                addLog(`✅ Đã cắt gọn đuôi Proxy: ${formatSecondsToMMSS(proxyDurationSec)} (${proxyDurationSec.toFixed(2)}s)`, "success");
+            }
+
             ProgressTracker.completeStage('proxy', `Xuất Proxy (${proxyElapsedSec}s)`);
 
-            const effectiveTotalDuration = Number(clipInfo.verifiedMasterDurationSec) || totalDuration;
+            const effectiveTotalDuration = (sequenceDurationSec > 0)
+                ? Math.min(sequenceDurationSec, proxyDurationSec > 0 ? proxyDurationSec : sequenceDurationSec)
+                : (proxyDurationSec || totalDuration);
             const effectiveTimelineInsertStartSec = clipInfo.renderedViaPremiereDirect ? 0 : firstClipStartSeconds;
 
             const modelCandidates = await getModelCandidates(apiKey, primaryModel);
@@ -4907,12 +5136,12 @@ ${JSON.stringify(condensedScript)}`;
             const step1CueCount = parseSrtBlocksStrict(rawSrt).length;
             ProgressTracker.startStage('step2', `Đang chạy: Bước 2 - Biên tập mạch truyện (${step1CueCount} câu)...`);
             const step2Result = await unifyAndRefineStoryline(
-                rawSrt, currentPersona, storyContextValue, 'English', apiKey, modelCandidates
+                rawSrt, currentPersona, storyContextValue, 'English', apiKey, modelCandidates, sequenceDurationSec
             );
-            const refinedSrt = (typeof step2Result === 'string') ? step2Result : step2Result.srt;
-            const step2Segments = (step2Result && Array.isArray(step2Result.segments))
+            const refinedSrtRaw = (typeof step2Result === 'string') ? step2Result : step2Result.srt;
+            const rawStep2Segments = (step2Result && Array.isArray(step2Result.segments))
                 ? step2Result.segments
-                : parseSrtToCues(refinedSrt).map((c, idx) => {
+                : parseSrtToCues(refinedSrtRaw).map((c, idx) => {
                     const startMs = Math.max(0, Math.round(c.startSec * 1000));
                     const endMs = Math.max(startMs + 500, Math.round(c.endSec * 1000));
                     return {
@@ -4925,17 +5154,22 @@ ${JSON.stringify(condensedScript)}`;
                     };
                 });
 
+            // Khóa cứng tuyệt đối mọi câu phụ đề không bao giờ vượt quá sequenceDurationSec
+            const step2Segments = clampSegmentsToSequenceDuration(rawStep2Segments, sequenceDurationSec);
+            const refinedSrt = buildApprovedSrtFromSegments(step2Segments);
+
             ProgressTracker.completeStage('step2', `Bước 2 (${step2Segments.length} câu)`);
-            addLog(`✅ Hoàn tất Bước 2: Đã biên tập ${step2Segments.length} câu Tiếng Anh (kèm bản dịch Tiếng Việt tham khảo cho Tab Duyệt, giữ nguyên 100% mốc thời gian gốc).`, "success");
+            addLog(`✅ Hoàn tất Bước 2: Đã biên tập ${step2Segments.length} câu Tiếng Anh (kèm bản dịch Tiếng Việt tham khảo cho Tab Duyệt, khóa chặt trong ${formatSecondsToMMSS(sequenceDurationSec)}).`, "success");
 
             // ----------------------------------------------------
             // CHẶNG 5: Bước 3 Tạo Chapters (Mốc chương)
             // ----------------------------------------------------
             ProgressTracker.startStage('step3', 'Đang chạy: Bước 3 - Tạo Chapters (Mốc chương)...');
             addLog("📑 BƯỚC 3/3: Đang tạo danh sách Chapters (Mốc chương) từ kịch bản...", "step");
-            const videoChapters = await generateVideoChapters(
-                refinedSrt, storyContextValue, 'English', apiKey, modelCandidates, effectiveTotalDuration
+            const rawVideoChapters = await generateVideoChapters(
+                refinedSrt, storyContextValue, 'English', apiKey, modelCandidates, sequenceDurationSec
             );
+            const videoChapters = clampChaptersToSequenceDuration(rawVideoChapters, sequenceDurationSec);
             renderChaptersTab(videoChapters, effectiveTimelineInsertStartSec);
             ProgressTracker.completeStage('step3', videoChapters.length > 0 ? `Chapters (${videoChapters.length})` : 'Chapters (0)');
             if (videoChapters.length > 0) {
