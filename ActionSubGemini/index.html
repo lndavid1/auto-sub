@@ -7,374 +7,89 @@
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-    <div class="container">
-        <!-- Header -->
+    <div class="app-shell">
+        <!-- COMPACT SINGLE-ROW HEADER (~46px) -->
         <header class="header">
             <div class="brand">
                 <div class="brand-icon">⚡</div>
-                <div class="brand-text">
-                    <span class="brand-title">ActionSub AI</span>
-                    <span class="brand-subtitle">2-Pass Visual &amp; Storyline Subtitler</span>
-                </div>
+                <span class="brand-title">ActionSub AI</span>
             </div>
-            <span class="brand-badge" id="headerBadge">gemini-3.8-flash</span>
+            <div class="header-status-pills">
+                <span class="brand-badge" id="headerBadge" title="Mô hình Gemini đang chọn">gemini-3.8-flash</span>
+                <button type="button" class="header-eleven-badge" id="headerElevenBadge" title="Nhấn để mở tab Giọng đọc ElevenLabs">
+                    🎙️ Voice: Bật
+                </button>
+                <span class="engine-pill" id="engineStatus">Ready</span>
+            </div>
         </header>
 
-        <!-- Scrollable Settings Area -->
-        <main class="form-content">
-            <!-- CARD 1: Kết nối AI & Ngôn ngữ -->
-            <section class="ui-card">
-                <div class="ui-card-header">
-                    <span class="ui-card-title">🤖 Cấu hình AI &amp; Ngôn ngữ</span>
-                    <span id="modelCountBadge" class="card-meta-badge">2-Pass AI</span>
-                </div>
+        <!-- 4-TAB NAVIGATION BAR -->
+        <nav class="main-tabs-bar" role="tablist" aria-label="ActionSub Navigation">
+            <button type="button" class="main-tab-btn active" id="tabBtnRun" data-tab="run" role="tab" aria-selected="true">
+                <span class="tab-label">🚀 Chạy &amp; Tiến trình</span>
+            </button>
+            <button type="button" class="main-tab-btn" id="tabBtnReview" data-tab="review" role="tab" aria-selected="false">
+                <span class="tab-label">📝 Duyệt &amp; Chapters</span>
+                <span class="tab-badge waiting" id="tabReviewBadge" style="display: none;">• Chờ duyệt</span>
+            </button>
+            <button type="button" class="main-tab-btn" id="tabBtnVoice" data-tab="voice" role="tab" aria-selected="false">
+                <span class="tab-label">🎙️ Giọng đọc</span>
+            </button>
+            <button type="button" class="main-tab-btn" id="tabBtnSettings" data-tab="settings" role="tab" aria-selected="false">
+                <span class="tab-label">⚙️ Cài đặt AI</span>
+            </button>
+        </nav>
 
-                <!-- API Key -->
-                <div class="form-group">
-                    <label for="apiKey">
-                        <span>Google Gemini API Key</span>
-                        <a id="getApiKeyLink" title="Mở trang Google AI Studio">Lấy Key miễn phí ↗</a>
-                    </label>
-                    <div class="input-container">
-                        <input type="password" id="apiKey" placeholder="Nhập AIzaSy..." autocomplete="off" spellcheck="false">
-                        <button type="button" class="btn-toggle-eye" id="toggleApiKey" title="Ẩn/Hiện API Key">👁️</button>
+        <!-- TAB CONTENT VIEWPORT (SINGLE SCROLL PER TAB) -->
+        <div class="tab-viewport">
+            <!-- =====================================================
+                 TAB 1: CHẠY & TIẾN TRÌNH (MẶC ĐỊNH)
+                 ===================================================== -->
+            <section class="tab-panel active" id="tabPanelRun" data-tab-panel="run" role="tabpanel">
+                <!-- Quick Overview Bar -->
+                <div class="quick-overview-bar">
+                    <div class="quick-chip clickable" id="quickChipModel" title="Chuyển sang tab Cài đặt AI">
+                        <span class="quick-chip-label">Model AI</span>
+                        <span class="quick-chip-val" id="quickGeminiModel">gemini-3.8-flash</span>
                     </div>
-                </div>
-
-                <!-- Model Input & Auto-Fetch -->
-                <div class="form-row-model">
-                    <div class="form-group">
-                        <label for="modelName">
-                            <span>Mô hình AI (Gemini Model)</span>
-                        </label>
-                        <div class="input-with-button">
-                            <input type="text" id="modelName" list="modelSuggestions" value="gemini-3.8-flash" placeholder="Ví dụ: gemini-3.8-flash" autocomplete="off" spellcheck="false">
-                            <datalist id="modelSuggestions">
-                                <option value="gemini-3.8-flash">gemini-3.8-flash (Mặc định)</option>
-                                <option value="gemini-3.8-pro">gemini-3.8-pro (Chính xác cao)</option>
-                            </datalist>
-                            <button type="button" class="btn-secondary" id="btnFetchModels" title="Tự động dò danh sách model khả dụng từ Google API với key hiện tại">
-                                <span id="fetchSpinner" class="spinner" style="width: 10px; height: 10px; margin-right: 2px;"></span>
-                                <span>🔄 Lấy Model</span>
-                            </button>
+                    <div class="quick-chip clickable" id="quickChipPersona" title="Chuyển sang tab Cài đặt AI">
+                        <span class="quick-chip-label">Phong cách</span>
+                        <span class="quick-chip-val accent-amber" id="quickPersonaName">Creative Inventions</span>
+                    </div>
+                    <div class="quick-chip quick-chip-voice">
+                        <div class="quick-voice-info clickable" id="quickChipVoice" title="Chuyển sang tab Giọng đọc ElevenLabs">
+                            <span class="quick-chip-label">ElevenLabs Voice</span>
+                            <span class="quick-chip-val accent-purple" id="quickElevenVoice">Chưa chọn giọng</span>
                         </div>
-                    </div>
-
-                    <!-- Language Dropdown -->
-                    <div class="form-group">
-                        <label for="targetLanguage">Ngôn ngữ xuất (Language)</label>
-                        <select id="targetLanguage">
-                            <option value="Tiếng Việt" selected>Tiếng Việt (Vietnamese)</option>
-                            <option value="English">English (Tiếng Anh)</option>
-                            <option value="Japanese">日本語 (Japanese)</option>
-                            <option value="Korean">한국어 (Korean)</option>
-                            <option value="Chinese (Simplified)">简体中文 (Chinese)</option>
-                            <option value="French">Français (French)</option>
-                            <option value="German">Deutsch (German)</option>
-                            <option value="Spanish">Español (Spanish)</option>
-                            <option value="custom">Tuỳ chỉnh (Custom)...</option>
-                        </select>
-                        <input type="text" id="customLanguageInput" placeholder="Nhập ngôn ngữ mong muốn..." style="display: none; margin-top: 4px;">
-                    </div>
-                </div>
-            </section>
-
-            <!-- CARD 2: Phong cách Kể chuyện & Cốt truyện -->
-            <section class="ui-card">
-                <div class="ui-card-header">
-                    <span class="ui-card-title">🎯 Phong cách &amp; Mạch truyện (Storyline)</span>
-                    <span class="persona-badge us-diy" id="personaBadge">Creative Inventions</span>
-                </div>
-
-                <!-- Subtitle Persona / Mode -->
-                <div class="form-group persona-group active-us-diy">
-                    <label for="personaMode">
-                        <span>Chân dung Khán giả &amp; Giọng kể (Persona)</span>
-                    </label>
-                    <select id="personaMode" class="persona-select">
-                        <option value="us_senior_diy" selected>Creative Inventions</option>
-                        <option value="standard">⚡ Tiêu chuẩn: Mô tả hành vi trực quan (Standard Action Recognition)</option>
-                    </select>
-                </div>
-
-                <!-- Storyline Context Input -->
-                <div class="form-group">
-                    <label for="storyContext">
-                        <span>📖 Chủ đề / Cốt truyện chính của Video</span>
-                        <span class="optional-tag">Tuỳ chọn</span>
-                    </label>
-                    <input type="text" id="storyContext" placeholder="VD: Cách chế cữ mài mũi khoan sắc bén tại nhà từ vật liệu cũ..." autocomplete="off">
-                </div>
-
-                <!-- Subtitle Style & System Prompt -->
-                <div class="form-group">
-                    <label for="systemPrompt">
-                        <span>Prompt Quan Sát Hành Vi (Bước 1)</span>
-                        <a id="resetPromptBtn" title="Khôi phục prompt mặc định">Mặc định ↺</a>
-                    </label>
-                    <textarea id="systemPrompt" rows="2" spellcheck="false"></textarea>
-                </div>
-
-                <!-- FFmpeg Compression Toggle -->
-                <label class="checkbox-group">
-                    <input type="checkbox" id="enableFfmpeg" checked>
-                    <div class="checkbox-label">
-                        <span class="title">Tối ưu hoá &amp; Chia phân đoạn 90s bằng FFmpeg</span>
-                        <span class="desc">Nén nhanh 480x270 (10fps, yuv420p, bỏ audio) và tự động phục hồi phân đoạn tạm.</span>
-                    </div>
-                </label>
-            </section>
-
-            <!-- CARD 2.5: Giọng đọc AI (ElevenLabs TTS) (Collapsible) -->
-            <section class="ui-card eleven-section" id="elevenSectionCard">
-                <div class="eleven-section-header" id="toggleElevenSectionBtn" title="Nhấn để thu gọn/mở rộng cấu hình ElevenLabs TTS">
-                    <div class="eleven-header-left">
-                        <span class="ui-card-title">🎙️ GIỌNG ĐỌC AI (ELEVENLABS TTS)</span>
-                        <span class="eleven-quota-badge" id="elevenQuotaBadge" style="display: none;">Còn lại: --</span>
-                    </div>
-                    <div class="eleven-header-right">
-                        <label class="toggle-switch" title="Bật/Tắt sinh giọng đọc AI ElevenLabs" onclick="event.stopPropagation()">
-                            <input type="checkbox" id="enableElevenTts" checked>
+                        <label class="toggle-switch compact" title="Bật/Tắt nhanh giọng đọc ElevenLabs">
+                            <input type="checkbox" id="quickElevenToggle" checked>
                             <span class="toggle-slider"></span>
                         </label>
-                        <span class="collapse-chevron" id="elevenCollapseIcon">▾</span>
+                    </div>
+                    <div class="quick-jump-actions">
+                        <button type="button" class="btn-quick-jump" id="btnQuickJumpVoice" title="Mở cấu hình Giọng đọc">🎙️ Giọng</button>
+                        <button type="button" class="btn-quick-jump" id="btnQuickJumpSettings" title="Mở Cài đặt AI">⚙️ Cài đặt</button>
                     </div>
                 </div>
 
-                <div class="eleven-section-body" id="elevenSectionBody">
-                    <!-- ElevenLabs API Key -->
-                    <div class="form-group">
-                        <label for="elevenApiKey">
-                            <span>ElevenLabs API Key</span>
-                            <a id="getElevenApiKeyLink" title="Mở trang lấy API Key ElevenLabs">Lấy API Key ↗</a>
-                        </label>
-                        <div class="input-with-button">
-                            <div class="input-container" style="flex: 1;">
-                                <input type="password" id="elevenApiKey" placeholder="Nhập sk_..." autocomplete="off" spellcheck="false">
-                                <button type="button" class="btn-toggle-eye" id="toggleElevenApiKey" title="Ẩn/Hiện ElevenLabs API Key">👁️</button>
-                            </div>
-                            <button type="button" class="btn-secondary btn-eleven-connect" id="btnLoadElevenData" title="Kiểm tra hạn mức & tải danh sách giọng + model ElevenLabs">
-                                <span id="elevenFetchSpinner" class="spinner" style="width: 10px; height: 10px; margin-right: 2px;"></span>
-                                <span>🔗 Kiểm tra &amp; Tải Giọng</span>
-                            </button>
-                        </div>
-                        <div class="eleven-quota-bar" id="elevenQuotaBar" style="display: none;">
-                            <span class="eleven-quota-text" id="elevenQuotaText">Còn lại: -- / -- ký tự</span>
-                            <span class="eleven-tier-tag" id="elevenTierTag"></span>
-                        </div>
-                    </div>
-
-                    <!-- Voice Selector & Preview -->
-                    <div class="form-group">
-                        <label for="elevenVoiceId">
-                            <span>Chọn Giọng đọc (Voice)</span>
-                            <span class="optional-tag" id="elevenVoiceCountTag">Chưa tải</span>
-                        </label>
-                        <div class="input-with-button">
-                            <select id="elevenVoiceId" style="flex: 1;">
-                                <option value="">-- Bấm "Kiểm tra &amp; Tải Giọng" để nạp --</option>
-                            </select>
-                            <button type="button" class="btn-secondary btn-preview-voice" id="btnPreviewVoice" title="Nghe thử giọng đọc đang chọn">
-                                🔊 Nghe thử
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Model Selector -->
-                    <div class="form-group">
-                        <label for="elevenModelId">
-                            <span>Chọn Model TTS</span>
-                            <span class="optional-tag">Text-to-Speech</span>
-                        </label>
-                        <select id="elevenModelId">
-                            <option value="eleven_flash_v2_5" selected>eleven_flash_v2_5 (Flash v2.5 — Nhanh &amp; Tiết kiệm)</option>
-                            <option value="eleven_turbo_v2_5">eleven_turbo_v2_5 (Turbo v2.5 — Cân bằng)</option>
-                            <option value="eleven_multilingual_v2">eleven_multilingual_v2 (Multilingual v2 — Tự nhiên nhất)</option>
-                        </select>
-                    </div>
-
-                    <!-- Voice Settings Sliders -->
-                    <div class="voice-settings-box">
-                        <div class="voice-settings-header">
-                            <span class="voice-settings-title">🎛️ Tinh chỉnh thông số giọng (Voice Settings)</span>
-                            <button type="button" class="btn-reset-voice" id="btnResetElevenVoice" title="Khôi phục chuẩn giọng kể chuyện trầm ấm">↺ Mặc định</button>
-                        </div>
-
-                        <div class="slider-grid">
-                            <div class="slider-row">
-                                <div class="slider-label-row">
-                                    <label for="elevenStability">Stability (Độ ổn định)</label>
-                                    <span class="slider-val" id="elevenStabilityVal">0.50</span>
-                                </div>
-                                <input type="range" id="elevenStability" min="0.00" max="1.00" step="0.05" value="0.50">
-                            </div>
-
-                            <div class="slider-row">
-                                <div class="slider-label-row">
-                                    <label for="elevenSimilarity">Similarity Boost (Độ giống giọng gốc)</label>
-                                    <span class="slider-val" id="elevenSimilarityVal">0.75</span>
-                                </div>
-                                <input type="range" id="elevenSimilarity" min="0.00" max="1.00" step="0.05" value="0.75">
-                            </div>
-
-                            <div class="slider-row">
-                                <div class="slider-label-row">
-                                    <label for="elevenStyle">Style Exaggeration (Nhấn nhá cảm xúc)</label>
-                                    <span class="slider-val" id="elevenStyleVal">0.15</span>
-                                </div>
-                                <input type="range" id="elevenStyle" min="0.00" max="1.00" step="0.05" value="0.15">
-                            </div>
-
-                            <div class="slider-row">
-                                <div class="slider-label-row">
-                                    <label for="elevenSpeed">Speed (Tốc độ nói)</label>
-                                    <span class="slider-val" id="elevenSpeedVal">1.00x</span>
-                                </div>
-                                <input type="range" id="elevenSpeed" min="0.70" max="1.20" step="0.05" value="1.00">
-                            </div>
-                        </div>
-
-                        <label class="checkbox-group compact-checkbox">
-                            <input type="checkbox" id="elevenSpeakerBoost" checked>
-                            <div class="checkbox-label">
-                                <span class="title">Use Speaker Boost</span>
-                                <span class="desc">Tăng độ rõ nét &amp; ấm áp của chất giọng gốc</span>
-                            </div>
-                        </label>
-                    </div>
-                </div>
-            </section>
-
-            <!-- CARD 3: Kiểu Chữ & Timeline Settings (Collapsible) -->
-            <section class="ui-card style-section" id="styleSectionCard">
-                <div class="style-section-header" id="toggleStyleSectionBtn" title="Nhấn để đóng/mở cài đặt kiểu chữ">
-                    <div class="style-header-left">
-                        <span>🎬 Kiểu Chữ &amp; Timeline (Subtitle Style)</span>
-                        <span class="badge">Auto Sync</span>
-                    </div>
-                    <span class="collapse-chevron" id="styleCollapseIcon">▾</span>
+                <!-- Primary Action Row -->
+                <div class="run-action-row">
+                    <button type="button" id="btnProcess" class="btn-primary btn-run-hero">
+                        <span class="spinner" id="btnSpinner"></span>
+                        <span id="btnText">⚡ Phân Tích Hành Vi, Tạo SRT &amp; Voice</span>
+                    </button>
+                    <button type="button" id="btnReopenReviewModal" class="btn-reopen-review" style="display: none;">
+                        📝 Mở Duyệt Kịch Bản
+                    </button>
                 </div>
 
-                <div class="style-section-body" id="styleSectionBody">
-                    <!-- Toggle Auto Insert Timeline -->
-                    <label class="checkbox-group" style="padding: 6px 8px; margin-bottom: 2px;">
-                        <input type="checkbox" id="autoInsertTimeline" checked>
-                        <div class="checkbox-label">
-                            <span class="title">Tự động đẩy lên Timeline sau khi tạo</span>
-                            <span class="desc">Chèn trực tiếp phụ đề vào Sequence đang mở</span>
-                        </div>
-                    </label>
-
-                    <!-- Insert Mode Selection -->
-                    <div class="form-group" id="insertModeContainer">
-                        <label for="insertMode">Chế độ chèn lên Timeline</label>
-                        <select id="insertMode">
-                            <option value="caption_track" selected>Caption Track (Chuẩn phụ đề SRT Premiere)</option>
-                            <option value="xml_graphic_track">Graphic Text Track (Áp dụng Full Font/Size/Color/Stroke)</option>
-                        </select>
-                    </div>
-
-                    <!-- Detailed Text Style Settings -->
-                    <div id="styleControls" class="style-controls-grid">
-                        <!-- Row 1: Font & Size -->
-                        <div class="form-row">
-                            <div class="form-group">
-                                <label for="subFont">Font chữ</label>
-                                <input type="text" id="subFont" list="fontSuggestions" value="Arial-BoldMT" placeholder="Arial-BoldMT">
-                                <datalist id="fontSuggestions">
-                                    <option value="Arial-BoldMT">Arial Bold</option>
-                                    <option value="Montserrat-Bold">Montserrat Bold</option>
-                                    <option value="Impact">Impact</option>
-                                    <option value="Tahoma-Bold">Tahoma Bold</option>
-                                    <option value="SegoeUI-Bold">Segoe UI Bold</option>
-                                </datalist>
-                            </div>
-                            <div class="form-group">
-                                <label for="subSize">Cỡ chữ (Size)</label>
-                                <input type="number" id="subSize" value="65" min="20" max="200" step="5">
-                            </div>
-                        </div>
-
-                        <!-- Row 2: Text Color & Stroke Color -->
-                        <div class="form-row">
-                            <div class="form-group">
-                                <label for="subColor">Màu chữ</label>
-                                <div class="color-input-wrapper">
-                                    <input type="color" id="subColor" value="#FFFFFF">
-                                    <span class="hex-val" id="subColorHex">#FFFFFF</span>
-                                </div>
-                            </div>
-                            <div class="form-group">
-                                <label for="subStrokeColor">Màu viền chữ</label>
-                                <div class="color-input-wrapper">
-                                    <input type="color" id="subStrokeColor" value="#000000">
-                                    <span class="hex-val" id="subStrokeColorHex">#000000</span>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Row 3: Stroke Width & Position Y -->
-                        <div class="form-row">
-                            <div class="form-group">
-                                <label for="subStrokeWidth">Độ dày viền (Stroke)</label>
-                                <input type="number" id="subStrokeWidth" value="8" min="0" max="25" step="1">
-                            </div>
-                            <div class="form-group">
-                                <label for="subPosY">Vị trí dọc Y (% cao)</label>
-                                <input type="number" id="subPosY" value="85" min="20" max="98" step="1">
-                            </div>
-                        </div>
-
-                        <!-- Row 4: Max Chars Per Line -->
-                        <div class="form-group">
-                            <label for="maxCharsPerLine">
-                                <span>Tối đa ký tự / dòng (Sequential Word-Wrap)</span>
-                                <span class="optional-tag">1-2 dòng cân đối</span>
-                            </label>
-                            <input type="number" id="maxCharsPerLine" value="42" min="15" max="100" step="1">
-                        </div>
-                    </div>
-                </div>
-            </section>
-        </main>
-
-        <!-- Pinned Bottom Dock: Action Button + Progress + Enhanced Log Card -->
-        <div class="bottom-dock">
-            <!-- Action Buttons -->
-            <div class="action-buttons-stack">
-                <button type="button" id="btnReopenReviewModal" class="btn-reopen-review" style="display: none;">
-                    📝 Mở lại bảng duyệt kịch bản
-                </button>
-                <button type="button" id="btnProcess" class="btn-primary">
-                    <span class="spinner" id="btnSpinner"></span>
-                    <span id="btnText">⚡ Phân Tích Hành Vi, Tạo SRT &amp; Voice</span>
-                </button>
-            </div>
-
-            <!-- Progress Bar -->
-            <div class="progress-bar-container" id="progressBarContainer">
-                <div class="progress-bar-inner" id="progressBarInner"></div>
-            </div>
-
-            <!-- Enhanced Status / Log Panel -->
-            <div class="log-panel" id="logPanel">
-                <div class="log-header">
-                    <div class="log-header-left">
-                        <span class="log-status-dot" id="logStatusDot"></span>
-                        <span class="log-title">Nhật ký tiến trình</span>
-                        <span class="log-count-badge" id="logCountBadge">1 dòng</span>
-                        <span class="log-progress-badge" id="logProgressBadge" style="display: none;">0%</span>
-                    </div>
-                    <div class="log-header-actions">
-                        <button type="button" class="btn-log-action" id="btnCopyLog" title="Sao chép toàn bộ nội dung log">📋 Copy</button>
-                        <button type="button" class="btn-log-action" id="btnExpandLog" title="Phóng to / Thu nhỏ khung Nhật ký">⤢ Mở rộng</button>
-                        <button type="button" class="btn-log-action btn-clear" id="btnClearLog" title="Xoá sạch nhật ký">Xoá</button>
-                    </div>
+                <!-- Slim Global Progress Bar -->
+                <div class="progress-bar-container" id="progressBarContainer">
+                    <div class="progress-bar-inner" id="progressBarInner"></div>
                 </div>
 
-                <!-- Live Progress Tracker (Pinned between Log Header & Scrollable Log Box) -->
+                <!-- Live Progress Tracker (7 Chặng Chính) -->
                 <div class="live-tracker" id="liveTracker">
-                    <!-- Phần A: Thanh Trạng Thái & Bộ Đếm Công Việc -->
                     <div class="tracker-status-section">
                         <div class="tracker-top-row">
                             <div class="tracker-active-wrap">
@@ -395,9 +110,7 @@
                         </div>
                     </div>
 
-                    <!-- Phần B & C: Có thể thu gọn nhanh -->
                     <div class="tracker-collapsible" id="trackerCollapsible">
-                        <!-- Phần B: Danh Sách 7 Chặng Chính -->
                         <div class="tracker-stages" id="trackerStages">
                             <div class="stage-pill pending" data-stage="proxy">
                                 <span class="stage-icon">○</span>
@@ -429,67 +142,445 @@
                             </div>
                         </div>
 
-                        <!-- Phần C: Lưới Trạng Thái Từng Phân Đoạn -->
                         <div class="tracker-chunks-wrap" id="trackerChunksWrap" style="display: none;">
                             <div class="tracker-chunks-grid" id="trackerChunksGrid"></div>
                         </div>
                     </div>
                 </div>
 
-                <div class="log-box" id="statusLog">
-                    <div class="log-line dim">
-                        <span class="log-time">--:--:--</span>
-                        <span class="log-tag">READY</span>
-                        <span class="log-msg">Sẵn sàng. Hãy mở Sequence trong Premiere và nhấn nút bắt đầu.</span>
+                <!-- Spacious Log Console -->
+                <div class="log-panel" id="logPanel">
+                    <div class="log-header">
+                        <div class="log-header-left">
+                            <span class="log-status-dot" id="logStatusDot"></span>
+                            <span class="log-title">Nhật ký tiến trình</span>
+                            <span class="log-count-badge" id="logCountBadge">1 dòng</span>
+                            <span class="log-progress-badge" id="logProgressBadge" style="display: none;">0%</span>
+                        </div>
+                        <div class="log-header-actions">
+                            <button type="button" class="btn-log-action" id="btnCopyLog" title="Sao chép toàn bộ nội dung log">📋 Copy</button>
+                            <button type="button" class="btn-log-action" id="btnExpandLog" title="Phóng to / Thu nhỏ khung Nhật ký">⤢ Mở rộng</button>
+                            <button type="button" class="btn-log-action btn-clear" id="btnClearLog" title="Xoá sạch nhật ký">Xoá</button>
+                        </div>
+                    </div>
+
+                    <div class="log-box" id="statusLog">
+                        <div class="log-line dim">
+                            <span class="log-time">--:--:--</span>
+                            <span class="log-tag">READY</span>
+                            <span class="log-msg">Sẵn sàng. Hãy mở Sequence trong Premiere và nhấn nút bắt đầu.</span>
+                        </div>
                     </div>
                 </div>
-            </div>
+            </section>
 
-            <!-- Footer -->
-            <footer class="footer">
-                <span>CEP 11/12 • Two-Pass AI + ElevenLabs Voice</span>
-                <span id="engineStatus">Ready</span>
-            </footer>
-        </div>
-    </div>
-
-    <!-- MODAL DUYỆT KỊCH BẢN TRƯỚC KHI SINH VOICE -->
-    <div class="review-modal-overlay" id="scriptReviewModal" style="display: none;">
-        <div class="review-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="reviewModalTitle">
-            <!-- Sticky Header -->
-            <div class="review-modal-header">
-                <div class="review-header-top">
-                    <h2 class="review-modal-title" id="reviewModalTitle">📝 DUYỆT KỊCH BẢN TRƯỚC KHI SINH VOICE</h2>
-                    <button type="button" class="btn-review-minimize" id="btnReviewMinimize" title="Thu nhỏ tạm để xem Timeline / cấu hình (có thể mở lại bất cứ lúc nào)">✕</button>
+            <!-- =====================================================
+                 TAB 2: DUYỆT KỊCH BẢN & YOUTUBE CHAPTERS (FULL TAB)
+                 ===================================================== -->
+            <section class="tab-panel tab-panel-review" id="tabPanelReview" data-tab-panel="review" role="tabpanel">
+                <!-- Sub-Pill Switcher (Kịch bản | YouTube Chapters) -->
+                <div class="review-subtabs-bar">
+                    <div class="review-subpills">
+                        <button type="button" class="sub-pill active" id="subTabScriptBtn" data-subtab="script">
+                            📝 Kịch bản (<span id="reviewSubPillCount">0</span> câu)
+                        </button>
+                        <button type="button" class="sub-pill" id="subTabChaptersBtn" data-subtab="chapters">
+                            📑 YouTube Chapters (<span id="chaptersSubPillCount">0</span> mục)
+                        </button>
+                    </div>
+                    <button type="button" class="btn-review-minimize" id="btnReviewMinimize" title="Quay về tab Chạy &amp; Tiến trình">← Tiến trình</button>
                 </div>
-                <div class="review-stats-row">
-                    <div class="review-stats-text">
-                        Đã chọn: <strong id="reviewSelectedCount">0 / 0</strong> câu
-                        <span class="review-stats-sep">|</span>
-                        Ước tính: <strong id="reviewCharCount">0</strong> ký tự ElevenLabs
+
+                <!-- Sub-View A: Script Review -->
+                <div class="review-subview active" id="reviewScriptSubview">
+                    <!-- Empty State -->
+                    <div class="review-empty-state" id="reviewEmptyState">
+                        <div class="empty-icon">📝</div>
+                        <h3>Chưa có kịch bản nào</h3>
+                        <p>Chưa có kịch bản nào. Hãy sang tab <strong>🚀 Chạy &amp; Tiến trình</strong> để bắt đầu phân tích video và biên tập kịch bản.</p>
+                        <button type="button" class="btn-secondary btn-go-run" id="btnEmptyGoRun">🚀 Sang tab Chạy &amp; Tiến trình</button>
+                    </div>
+
+                    <!-- Full-Tab Script Review Workspace (Preserves #scriptReviewModal ID) -->
+                    <div class="review-tab-workspace" id="scriptReviewModal" style="display: none;">
+                        <!-- Sticky Header Toolbar -->
+                        <div class="review-sticky-header">
+                            <div class="review-stats-row">
+                                <div class="review-stats-text">
+                                    Đã chọn: <strong id="reviewSelectedCount">0 / 0</strong> câu
+                                    <span class="review-stats-sep">|</span>
+                                    Ước tính: <strong id="reviewCharCount">0</strong> ký tự ElevenLabs
+                                </div>
+                                <span class="review-session-pill" id="reviewSessionPill">⏸️ Đang chờ duyệt</span>
+                            </div>
+                            <div class="review-toolbar">
+                                <button type="button" class="btn-review-tool" id="btnReviewSelectAll">☑️ Chọn tất cả</button>
+                                <button type="button" class="btn-review-tool" id="btnReviewDeselectAll">⬜ Bỏ chọn tất cả</button>
+                                <button type="button" class="btn-review-tool" id="btnReviewInvert">🔄 Đảo ngược</button>
+                            </div>
+                        </div>
+
+                        <!-- Spacious Script Items List -->
+                        <div class="review-list-wrap" id="reviewListContainer"></div>
+
+                        <!-- Inline Warning Alert -->
+                        <div class="review-modal-alert" id="reviewModalAlert" style="display: none;"></div>
+
+                        <!-- Sticky Bottom Action Bar -->
+                        <div class="review-sticky-footer" id="reviewStickyFooter">
+                            <button type="button" class="btn-review-cancel" id="btnReviewCancel">❌ Hủy</button>
+                            <div class="review-footer-primary-group">
+                                <button type="button" class="btn-review-sub-only" id="btnReviewSubOnly">📄 Chỉ chèn Sub &amp; Chapters</button>
+                                <button type="button" class="btn-review-approve" id="btnReviewApproveVoice">🎙️ Duyệt &amp; Sinh Voice + Chèn Timeline</button>
+                            </div>
+                        </div>
                     </div>
                 </div>
-                <div class="review-toolbar">
-                    <button type="button" class="btn-review-tool" id="btnReviewSelectAll">☑️ Chọn tất cả</button>
-                    <button type="button" class="btn-review-tool" id="btnReviewDeselectAll">⬜ Bỏ chọn tất cả</button>
-                    <button type="button" class="btn-review-tool" id="btnReviewInvert">🔄 Đảo ngược chọn</button>
+
+                <!-- Sub-View B: YouTube Chapters -->
+                <div class="review-subview" id="reviewChaptersSubview" style="display: none;">
+                    <div class="chapters-panel-card">
+                        <div class="chapters-panel-header">
+                            <div class="chapters-header-info">
+                                <h3>📑 Danh sách YouTube Chapters &amp; Premiere Markers</h3>
+                                <span class="chapters-meta-desc" id="chaptersMetaDesc">Tự động sinh sau Bước 3 và gắn làm Chapter Markers lên Sequence.</span>
+                            </div>
+                            <div class="chapters-header-actions">
+                                <button type="button" class="btn-secondary" id="btnCopyChapters" disabled>📋 Copy Chapters</button>
+                                <button type="button" class="btn-secondary btn-accent-outline" id="btnReinsertChapterMarkers" disabled>📍 Gắn lại Markers</button>
+                            </div>
+                        </div>
+                        <div class="chapters-list-container" id="chaptersListContainer">
+                            <div class="chapters-empty-note">Chưa có danh sách Chapters nào. Hãy chạy quy trình ở tab 🚀 Chạy &amp; Tiến trình.</div>
+                        </div>
+                    </div>
                 </div>
-            </div>
+            </section>
 
-            <!-- Scrollable Script List -->
-            <div class="review-modal-body" id="reviewListContainer"></div>
+            <!-- =====================================================
+                 TAB 3: GIỌNG ĐỌC AI (FULL CẤU HÌNH ELEVENLABS TTS)
+                 ===================================================== -->
+            <section class="tab-panel" id="tabPanelVoice" data-tab-panel="voice" role="tabpanel">
+                <div class="tab-content-stack">
+                    <section class="ui-card eleven-section" id="elevenSectionCard">
+                        <div class="eleven-section-header" id="toggleElevenSectionBtn">
+                            <div class="eleven-header-left">
+                                <span class="ui-card-title">🎙️ Cấu hình Giọng đọc AI (ElevenLabs TTS)</span>
+                                <span class="eleven-quota-badge" id="elevenQuotaBadge" style="display: none;">Còn lại: --</span>
+                            </div>
+                            <div class="eleven-header-right">
+                                <span class="toggle-status-text" id="elevenToggleStatusText">Đang bật</span>
+                                <label class="toggle-switch" title="Bật/Tắt sinh giọng đọc AI ElevenLabs" onclick="event.stopPropagation()">
+                                    <input type="checkbox" id="enableElevenTts" checked>
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
 
-            <!-- Inline Warning Alert (e.g. Missing API Key / Voice) -->
-            <div class="review-modal-alert" id="reviewModalAlert" style="display: none;"></div>
+                        <div class="eleven-section-body" id="elevenSectionBody">
+                            <!-- API Key & Connect -->
+                            <div class="form-group">
+                                <label for="elevenApiKey">
+                                    <span>ElevenLabs API Key</span>
+                                    <a id="getElevenApiKeyLink" title="Mở trang lấy API Key ElevenLabs">Lấy API Key ↗</a>
+                                </label>
+                                <div class="input-with-button">
+                                    <div class="input-container" style="flex: 1;">
+                                        <input type="password" id="elevenApiKey" placeholder="Nhập sk_..." autocomplete="off" spellcheck="false">
+                                        <button type="button" class="btn-toggle-eye" id="toggleElevenApiKey" title="Ẩn/Hiện ElevenLabs API Key">👁️</button>
+                                    </div>
+                                    <button type="button" class="btn-secondary btn-eleven-connect" id="btnLoadElevenData" title="Kiểm tra hạn mức &amp; tải danh sách giọng + model ElevenLabs">
+                                        <span id="elevenFetchSpinner" class="spinner" style="width: 12px; height: 12px; margin-right: 2px;"></span>
+                                        <span>🔗 Kiểm tra &amp; Tải Giọng</span>
+                                    </button>
+                                </div>
+                                <div class="eleven-quota-bar" id="elevenQuotaBar" style="display: none;">
+                                    <span class="eleven-quota-text" id="elevenQuotaText">Còn lại: -- / -- ký tự</span>
+                                    <span class="eleven-tier-tag" id="elevenTierTag"></span>
+                                </div>
+                            </div>
 
-            <!-- Sticky Footer -->
-            <div class="review-modal-footer">
-                <button type="button" class="btn-review-cancel" id="btnReviewCancel">❌ Hủy bỏ</button>
-                <div class="review-footer-primary-group">
-                    <button type="button" class="btn-review-sub-only" id="btnReviewSubOnly">📄 Chỉ chèn Sub &amp; Chapters (Bỏ qua Voice)</button>
-                    <button type="button" class="btn-review-approve" id="btnReviewApproveVoice">🎙️ Duyệt &amp; Sinh Voice + Chèn Timeline</button>
+                            <!-- Voice & Model 2-Column Row -->
+                            <div class="responsive-two-col">
+                                <div class="form-group">
+                                    <label for="elevenVoiceId">
+                                        <span>Chọn Giọng đọc (Voice)</span>
+                                        <span class="optional-tag" id="elevenVoiceCountTag">Chưa tải</span>
+                                    </label>
+                                    <div class="input-with-button">
+                                        <select id="elevenVoiceId" style="flex: 1;">
+                                            <option value="">-- Bấm "Kiểm tra &amp; Tải Giọng" để nạp --</option>
+                                        </select>
+                                        <button type="button" class="btn-secondary btn-preview-voice" id="btnPreviewVoice" title="Nghe thử giọng đọc đang chọn">
+                                            🔊 Nghe thử
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="elevenModelId">
+                                        <span>Chọn Model TTS</span>
+                                        <span class="optional-tag">Text-to-Speech</span>
+                                    </label>
+                                    <select id="elevenModelId">
+                                        <option value="eleven_flash_v2_5" selected>eleven_flash_v2_5 (Flash v2.5 — Nhanh &amp; Tiết kiệm)</option>
+                                        <option value="eleven_turbo_v2_5">eleven_turbo_v2_5 (Turbo v2.5 — Cân bằng)</option>
+                                        <option value="eleven_multilingual_v2">eleven_multilingual_v2 (Multilingual v2 — Tự nhiên nhất)</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <!-- Voice Settings Sliders (2-Column Grid) -->
+                            <div class="voice-settings-box">
+                                <div class="voice-settings-header">
+                                    <span class="voice-settings-title">🎛️ Tinh chỉnh thông số giọng (Voice Settings)</span>
+                                    <button type="button" class="btn-reset-voice" id="btnResetElevenVoice" title="Khôi phục chuẩn giọng kể chuyện trầm ấm">↺ Mặc định</button>
+                                </div>
+
+                                <div class="slider-grid-two-col">
+                                    <div class="slider-row">
+                                        <div class="slider-label-row">
+                                            <label for="elevenStability">Stability (Độ ổn định)</label>
+                                            <span class="slider-val" id="elevenStabilityVal">0.50</span>
+                                        </div>
+                                        <input type="range" id="elevenStability" min="0.00" max="1.00" step="0.05" value="0.50">
+                                    </div>
+
+                                    <div class="slider-row">
+                                        <div class="slider-label-row">
+                                            <label for="elevenSimilarity">Similarity Boost (Độ giống giọng gốc)</label>
+                                            <span class="slider-val" id="elevenSimilarityVal">0.75</span>
+                                        </div>
+                                        <input type="range" id="elevenSimilarity" min="0.00" max="1.00" step="0.05" value="0.75">
+                                    </div>
+
+                                    <div class="slider-row">
+                                        <div class="slider-label-row">
+                                            <label for="elevenStyle">Style Exaggeration (Nhấn nhá cảm xúc)</label>
+                                            <span class="slider-val" id="elevenStyleVal">0.15</span>
+                                        </div>
+                                        <input type="range" id="elevenStyle" min="0.00" max="1.00" step="0.05" value="0.15">
+                                    </div>
+
+                                    <div class="slider-row">
+                                        <div class="slider-label-row">
+                                            <label for="elevenSpeed">Speed (Tốc độ nói)</label>
+                                            <span class="slider-val" id="elevenSpeedVal">1.00x</span>
+                                        </div>
+                                        <input type="range" id="elevenSpeed" min="0.70" max="1.20" step="0.05" value="1.00">
+                                    </div>
+                                </div>
+
+                                <label class="checkbox-group compact-checkbox">
+                                    <input type="checkbox" id="elevenSpeakerBoost" checked>
+                                    <div class="checkbox-label">
+                                        <span class="title">Use Speaker Boost</span>
+                                        <span class="desc">Tăng độ rõ nét &amp; ấm áp của chất giọng gốc khi xuất Voiceover</span>
+                                    </div>
+                                </label>
+                            </div>
+                        </div>
+                    </section>
                 </div>
-            </div>
+            </section>
+
+            <!-- =====================================================
+                 TAB 4: CÀI ĐẶT AI & PHỤ ĐỀ (TOÀN BỘ CẤU HÌNH LÕI)
+                 ===================================================== -->
+            <section class="tab-panel" id="tabPanelSettings" data-tab-panel="settings" role="tabpanel">
+                <div class="settings-layout-grid">
+                    <!-- CARD 1: Kết nối Gemini AI & Ngôn ngữ -->
+                    <section class="ui-card">
+                        <div class="ui-card-header">
+                            <span class="ui-card-title">🤖 Cấu hình Gemini AI &amp; Ngôn ngữ</span>
+                            <span id="modelCountBadge" class="card-meta-badge">2-Pass AI</span>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="apiKey">
+                                <span>Google Gemini API Key</span>
+                                <a id="getApiKeyLink" title="Mở trang Google AI Studio">Lấy Key miễn phí ↗</a>
+                            </label>
+                            <div class="input-container">
+                                <input type="password" id="apiKey" placeholder="Nhập AIzaSy..." autocomplete="off" spellcheck="false">
+                                <button type="button" class="btn-toggle-eye" id="toggleApiKey" title="Ẩn/Hiện API Key">👁️</button>
+                            </div>
+                        </div>
+
+                        <div class="responsive-two-col">
+                            <div class="form-group">
+                                <label for="modelName">
+                                    <span>Mô hình AI (Gemini Model)</span>
+                                </label>
+                                <div class="input-with-button">
+                                    <input type="text" id="modelName" list="modelSuggestions" value="gemini-3.8-flash" placeholder="Ví dụ: gemini-3.8-flash" autocomplete="off" spellcheck="false">
+                                    <datalist id="modelSuggestions">
+                                        <option value="gemini-3.8-flash">gemini-3.8-flash (Mặc định)</option>
+                                        <option value="gemini-3.8-pro">gemini-3.8-pro (Chính xác cao)</option>
+                                    </datalist>
+                                    <button type="button" class="btn-secondary" id="btnFetchModels" title="Tự động dò danh sách model khả dụng từ Google API với key hiện tại">
+                                        <span id="fetchSpinner" class="spinner" style="width: 12px; height: 12px; margin-right: 2px;"></span>
+                                        <span>🔄 Lấy Model</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="form-group">
+                                <label for="targetLanguage">Ngôn ngữ xuất (Language)</label>
+                                <select id="targetLanguage">
+                                    <option value="Tiếng Việt" selected>Tiếng Việt (Vietnamese)</option>
+                                    <option value="English">English (Tiếng Anh)</option>
+                                    <option value="Japanese">日本語 (Japanese)</option>
+                                    <option value="Korean">한국어 (Korean)</option>
+                                    <option value="Chinese (Simplified)">简体中文 (Chinese)</option>
+                                    <option value="French">Français (French)</option>
+                                    <option value="German">Deutsch (German)</option>
+                                    <option value="Spanish">Español (Spanish)</option>
+                                    <option value="custom">Tuỳ chỉnh (Custom)...</option>
+                                </select>
+                                <input type="text" id="customLanguageInput" placeholder="Nhập ngôn ngữ mong muốn..." style="display: none; margin-top: 6px;">
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- CARD 2: Phong cách & Mạch truyện -->
+                    <section class="ui-card">
+                        <div class="ui-card-header">
+                            <span class="ui-card-title">🎯 Phong cách &amp; Mạch truyện (Storyline)</span>
+                            <span class="persona-badge us-diy" id="personaBadge">Creative Inventions</span>
+                        </div>
+
+                        <div class="form-group persona-group active-us-diy">
+                            <label for="personaMode">
+                                <span>Chân dung Khán giả &amp; Giọng kể (Persona)</span>
+                            </label>
+                            <select id="personaMode" class="persona-select">
+                                <option value="us_senior_diy" selected>Creative Inventions</option>
+                                <option value="standard">⚡ Tiêu chuẩn: Mô tả hành vi trực quan (Standard Action Recognition)</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="storyContext">
+                                <span>📖 Chủ đề / Cốt truyện chính của Video</span>
+                                <span class="optional-tag">Tuỳ chọn</span>
+                            </label>
+                            <input type="text" id="storyContext" placeholder="VD: Cách chế cữ mài mũi khoan sắc bén tại nhà từ vật liệu cũ..." autocomplete="off">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="systemPrompt">
+                                <span>Prompt Quan Sát Hành Vi (Bước 1)</span>
+                                <a id="resetPromptBtn" title="Khôi phục prompt mặc định">Mặc định ↺</a>
+                            </label>
+                            <textarea id="systemPrompt" rows="4" spellcheck="false"></textarea>
+                        </div>
+                    </section>
+
+                    <!-- CARD 3: Proxy & FFmpeg Chunking -->
+                    <section class="ui-card">
+                        <div class="ui-card-header">
+                            <span class="ui-card-title">⚡ Preset Proxy &amp; Phân đoạn FFmpeg</span>
+                            <span class="card-meta-badge">480x270 • 10fps • 90s</span>
+                        </div>
+
+                        <label class="checkbox-group">
+                            <input type="checkbox" id="enableFfmpeg" checked>
+                            <div class="checkbox-label">
+                                <span class="title">Tối ưu hoá &amp; Chia phân đoạn 90s bằng FFmpeg (ai_fast_proxy)</span>
+                                <span class="desc">Nén nhanh 480x270 (10fps, yuv420p, bỏ audio), gộp đuôi &lt; 30s và tự động phục hồi phân đoạn tạm.</span>
+                            </div>
+                        </label>
+                    </section>
+
+                    <!-- CARD 4: Kiểu Chữ & Timeline Settings -->
+                    <section class="ui-card style-section" id="styleSectionCard">
+                        <div class="style-section-header" id="toggleStyleSectionBtn" title="Nhấn để đóng/mở cài đặt kiểu chữ">
+                            <div class="style-header-left">
+                                <span class="ui-card-title">🎬 Kiểu Chữ &amp; Timeline (Subtitle Style)</span>
+                                <span class="badge">Auto Sync</span>
+                            </div>
+                            <span class="collapse-chevron" id="styleCollapseIcon">▾</span>
+                        </div>
+
+                        <div class="style-section-body" id="styleSectionBody">
+                            <div class="responsive-two-col">
+                                <label class="checkbox-group">
+                                    <input type="checkbox" id="autoInsertTimeline" checked>
+                                    <div class="checkbox-label">
+                                        <span class="title">Tự động đẩy lên Timeline sau khi tạo</span>
+                                        <span class="desc">Đồng bộ SRT + Chapters + Voiceover WAV lên Sequence</span>
+                                    </div>
+                                </label>
+
+                                <div class="form-group" id="insertModeContainer">
+                                    <label for="insertMode">Chế độ chèn lên Timeline</label>
+                                    <select id="insertMode">
+                                        <option value="caption_track" selected>Caption Track (Chuẩn phụ đề SRT Premiere)</option>
+                                        <option value="xml_graphic_track">Graphic Text Track (Áp dụng Full Font/Size/Color/Stroke)</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div id="styleControls" class="style-controls-grid">
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label for="subFont">Font chữ</label>
+                                        <input type="text" id="subFont" list="fontSuggestions" value="Arial-BoldMT" placeholder="Arial-BoldMT">
+                                        <datalist id="fontSuggestions">
+                                            <option value="Arial-BoldMT">Arial Bold</option>
+                                            <option value="Montserrat-Bold">Montserrat Bold</option>
+                                            <option value="Impact">Impact</option>
+                                            <option value="Tahoma-Bold">Tahoma Bold</option>
+                                            <option value="SegoeUI-Bold">Segoe UI Bold</option>
+                                        </datalist>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="subSize">Cỡ chữ (Size)</label>
+                                        <input type="number" id="subSize" value="65" min="20" max="200" step="5">
+                                    </div>
+                                </div>
+
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label for="subColor">Màu chữ</label>
+                                        <div class="color-input-wrapper">
+                                            <input type="color" id="subColor" value="#FFFFFF">
+                                            <span class="hex-val" id="subColorHex">#FFFFFF</span>
+                                        </div>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="subStrokeColor">Màu viền chữ</label>
+                                        <div class="color-input-wrapper">
+                                            <input type="color" id="subStrokeColor" value="#000000">
+                                            <span class="hex-val" id="subStrokeColorHex">#000000</span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label for="subStrokeWidth">Độ dày viền (Stroke)</label>
+                                        <input type="number" id="subStrokeWidth" value="8" min="0" max="25" step="1">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="subPosY">Vị trí dọc Y (% cao)</label>
+                                        <input type="number" id="subPosY" value="85" min="20" max="98" step="1">
+                                    </div>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="maxCharsPerLine">
+                                        <span>Tối đa ký tự / dòng (Sequential Word-Wrap)</span>
+                                        <span class="optional-tag">1-2 dòng cân đối</span>
+                                    </label>
+                                    <input type="number" id="maxCharsPerLine" value="42" min="15" max="100" step="1">
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+            </section>
         </div>
     </div>
 
