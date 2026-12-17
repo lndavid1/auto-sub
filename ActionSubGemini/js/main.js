@@ -5204,7 +5204,7 @@ ${JSON.stringify(condensedScript)}`;
                 return;
             }
 
-            const approvedSegments = reviewDecision.approvedSegments;
+            const approvedSegments = clampSegmentsToSequenceDuration(reviewDecision.approvedSegments, sequenceDurationSec);
             const removedCount = segmentsForReview.length - approvedSegments.length;
             addLog(`✅ Bạn đã duyệt ${approvedSegments.length}/${segmentsForReview.length} câu thoại${removedCount > 0 ? ` (đã loại bỏ ${removedCount} câu)` : ''}.`, "success");
 
