@@ -58,7 +58,7 @@
                     </div>
                     <div class="quick-chip quick-chip-voice">
                         <div class="quick-voice-info clickable" id="quickChipVoice" title="Chuyển sang tab Giọng đọc ElevenLabs">
-                            <span class="quick-chip-label">ElevenLabs Voice</span>
+                            <span class="quick-chip-label">ElevenLabs • <span id="quickElevenModel" class="quick-model-inline">Eleven v4</span></span>
                             <span class="quick-chip-val accent-purple" id="quickElevenVoice">Chưa chọn giọng</span>
                         </div>
                         <label class="toggle-switch compact" title="Bật/Tắt nhanh giọng đọc ElevenLabs">
@@ -323,10 +323,13 @@
                                         <span class="optional-tag">Text-to-Speech</span>
                                     </label>
                                     <select id="elevenModelId">
-                                        <option value="eleven_flash_v2_5" selected>eleven_flash_v2_5 (Flash v2.5 — Nhanh &amp; Tiết kiệm)</option>
-                                        <option value="eleven_turbo_v2_5">eleven_turbo_v2_5 (Turbo v2.5 — Cân bằng)</option>
-                                        <option value="eleven_multilingual_v2">eleven_multilingual_v2 (Multilingual v2 — Tự nhiên nhất)</option>
+                                        <optgroup label="Model khuyên dùng">
+                                            <option value="eleven_v4" selected>Eleven v4 (Nhanh nhất &amp; Giàu cảm xúc - 90+ ngôn ngữ)</option>
+                                            <option value="eleven_v3">Eleven v3 (Biểu cảm cao - 70+ ngôn ngữ)</option>
+                                            <option value="eleven_multilingual_v2">Eleven Multilingual v2 (Ổn định nhất, bám giọng gốc - 29 ngôn ngữ)</option>
+                                        </optgroup>
                                     </select>
+                                    <div class="eleven-model-desc" id="elevenModelDesc">Nhanh nhất &amp; giàu cảm xúc — hỗ trợ 90+ ngôn ngữ.</div>
                                 </div>
                             </div>
 
