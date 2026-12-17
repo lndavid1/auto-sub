@@ -520,7 +520,7 @@ GUIDELINES:
     }
 
     // ==========================================
-    // LIVE PROGRESS TRACKER (BẢNG THEO DÕI TIẾN ĐỘ TRỰC QUAN)
+    // LIVE PROGRESS TRACKER (BẢNG THEO DÕI TIẾN ĐỘ TRỰC QUAN — 7 CHẶNG)
     // ==========================================
     const ProgressTracker = (() => {
         const DEFAULT_STAGE_LABELS = {
@@ -528,13 +528,15 @@ GUIDELINES:
             segment: 'Cắt đoạn',
             step1: 'Bước 1: Quét AI',
             step2: 'Bước 2: Biên tập',
+            step3: 'Bước 3: Tạo Chapters',
+            voice: 'Duyệt & Sinh Voice',
             timeline: 'Chèn Timeline'
         };
 
         let timerInterval = null;
         let startTimeMs = 0;
         let currentStageKey = null;
-        let nonChunkStagesDone = new Set(); // proxy, segment, step2, timeline
+        let nonChunkStagesDone = new Set(); // proxy, segment, step2, step3, voice, timeline
         let totalChunks = 0;
         let chunksState = []; // [{ range, status, detail, model, statusText }]
         let isFinished = false;
@@ -575,6 +577,7 @@ GUIDELINES:
             const labelEl = el.querySelector('.stage-label');
             if (iconEl) {
                 if (status === 'running') iconEl.textContent = '🔄';
+                else if (status === 'waiting') iconEl.textContent = '⏸️';
                 else if (status === 'done') iconEl.textContent = '✅';
                 else if (status === 'error') iconEl.textContent = '❌';
                 else iconEl.textContent = '○';
@@ -586,7 +589,7 @@ GUIDELINES:
 
         function recalculateCountersAndPercent() {
             const chunkUnitsTotal = totalChunks > 0 ? totalChunks : 1;
-            const totalUnits = chunkUnitsTotal + 4; // 1 Proxy + 1 Segment + N Chunks + 1 Step2 + 1 Timeline
+            const totalUnits = chunkUnitsTotal + 6; // 1 Proxy + 1 Segment + N Chunks + 1 Step2 + 1 Step3 + 1 Voice + 1 Timeline
             const doneChunks = chunksState.filter(c => c.status === 'done').length;
             const doneUnits = Math.min(totalUnits, nonChunkStagesDone.size + doneChunks);
             const remainUnits = Math.max(0, totalUnits - doneUnits);
@@ -665,14 +668,33 @@ GUIDELINES:
                 recalculateCountersAndPercent();
             },
 
-            startStage(stageKey, activeLabel) {
+            startStage(stageKey, activeLabel, customPillLabel) {
                 currentStageKey = stageKey;
                 setDotState('running');
                 if (trackerActiveTask && activeLabel) {
                     trackerActiveTask.textContent = activeLabel;
                 }
-                setStageVisual(stageKey, 'running', DEFAULT_STAGE_LABELS[stageKey]);
+                setStageVisual(stageKey, 'running', customPillLabel || DEFAULT_STAGE_LABELS[stageKey]);
                 recalculateCountersAndPercent();
+            },
+
+            pauseStage(stageKey, pillLabel, activeLabel) {
+                currentStageKey = stageKey;
+                setDotState('waiting');
+                if (trackerActiveTask && activeLabel) {
+                    trackerActiveTask.textContent = activeLabel;
+                }
+                setStageVisual(stageKey, 'waiting', pillLabel || 'Chờ duyệt');
+                recalculateCountersAndPercent();
+            },
+
+            updateVoiceProgress(doneCount, totalCount) {
+                currentStageKey = 'voice';
+                setDotState('running');
+                setStageVisual('voice', 'running', `Sinh Voice ${doneCount}/${totalCount} câu`);
+                if (trackerActiveTask) {
+                    trackerActiveTask.textContent = `Đang sinh voice: ${doneCount}/${totalCount} câu...`;
+                }
             },
 
             completeStage(stageKey, summaryText) {
@@ -736,6 +758,18 @@ GUIDELINES:
                 }
             },
 
+            cancelWaiting(message) {
+                isFinished = true;
+                stopTimer();
+                setDotState('waiting');
+                if (currentStageKey) {
+                    setStageVisual(currentStageKey, 'waiting', 'Đã dừng chờ');
+                }
+                if (trackerActiveTask) {
+                    trackerActiveTask.textContent = message || '⏸️ Đã hủy duyệt kịch bản — Quy trình đang ở trạng thái chờ.';
+                }
+            },
+
             finishAll(success, message) {
                 isFinished = true;
                 stopTimer();
@@ -743,7 +777,7 @@ GUIDELINES:
                 if (success) {
                     setDotState('success');
                     const chunkUnitsTotal = totalChunks > 0 ? totalChunks : 1;
-                    const totalUnits = chunkUnitsTotal + 4;
+                    const totalUnits = chunkUnitsTotal + 6;
                     if (trackerDoneCount) trackerDoneCount.textContent = `${totalUnits} / ${totalUnits}`;
                     if (trackerRemainCount) trackerRemainCount.textContent = '0';
                     if (trackerProgressFill) {
@@ -779,7 +813,7 @@ GUIDELINES:
         });
     }
 
-    function setProcessingState(active, buttonText = "⚡ Phân Tích Hành Vi & Tạo SRT") {
+    function setProcessingState(active, buttonText = "⚡ Phân Tích Hành Vi, Tạo SRT & Voice") {
         isProcessing = active;
         btnProcess.disabled = active;
         btnSpinner.style.display = active ? 'inline-block' : 'none';
@@ -976,6 +1010,132 @@ GUIDELINES:
         toggleStyleSectionBtn.addEventListener('click', () => {
             styleSectionCard.classList.toggle('collapsed');
         });
+    }
+
+    // ElevenLabs UI Event Listeners
+    if (toggleElevenSectionBtn && elevenSectionCard) {
+        toggleElevenSectionBtn.addEventListener('click', () => {
+            elevenSectionCard.classList.toggle('collapsed');
+        });
+    }
+
+    if (enableElevenTts) {
+        enableElevenTts.addEventListener('change', () => {
+            updateElevenEnabledUI();
+            saveSettings();
+        });
+    }
+
+    if (toggleElevenApiKeyBtn && elevenApiKeyInput) {
+        toggleElevenApiKeyBtn.addEventListener('click', () => {
+            if (elevenApiKeyInput.type === 'password') {
+                elevenApiKeyInput.type = 'text';
+                toggleElevenApiKeyBtn.textContent = '🔒';
+            } else {
+                elevenApiKeyInput.type = 'password';
+                toggleElevenApiKeyBtn.textContent = '👁️';
+            }
+        });
+    }
+
+    if (elevenApiKeyInput) {
+        elevenApiKeyInput.addEventListener('change', saveSettings);
+        elevenApiKeyInput.addEventListener('input', saveSettings);
+    }
+
+    if (getElevenApiKeyLink) {
+        getElevenApiKeyLink.addEventListener('click', () => {
+            csInterface.openURLInDefaultBrowser("https://elevenlabs.io/app/settings/api-keys");
+        });
+    }
+
+    if (btnLoadElevenData) {
+        btnLoadElevenData.addEventListener('click', () => loadElevenLabsData(false));
+    }
+
+    if (elevenVoiceIdSelect) {
+        elevenVoiceIdSelect.addEventListener('change', () => {
+            stopVoicePreview();
+            saveSettings();
+        });
+    }
+
+    if (btnPreviewVoice) {
+        btnPreviewVoice.addEventListener('click', previewSelectedVoice);
+    }
+
+    if (elevenModelIdSelect) {
+        elevenModelIdSelect.addEventListener('change', saveSettings);
+    }
+
+    [elevenStability, elevenSimilarity, elevenStyle, elevenSpeed].forEach(slider => {
+        if (!slider) return;
+        slider.addEventListener('input', () => {
+            updateElevenSliderReadouts();
+            saveSettings();
+        });
+        slider.addEventListener('change', saveSettings);
+    });
+
+    if (elevenSpeakerBoost) {
+        elevenSpeakerBoost.addEventListener('change', saveSettings);
+    }
+
+    if (btnResetElevenVoice) {
+        btnResetElevenVoice.addEventListener('click', () => {
+            if (elevenStability) elevenStability.value = String(DEFAULT_ELEVEN_VOICE_SETTINGS.stability);
+            if (elevenSimilarity) elevenSimilarity.value = String(DEFAULT_ELEVEN_VOICE_SETTINGS.similarity_boost);
+            if (elevenStyle) elevenStyle.value = String(DEFAULT_ELEVEN_VOICE_SETTINGS.style);
+            if (elevenSpeed) elevenSpeed.value = String(DEFAULT_ELEVEN_VOICE_SETTINGS.speed);
+            if (elevenSpeakerBoost) elevenSpeakerBoost.checked = DEFAULT_ELEVEN_VOICE_SETTINGS.use_speaker_boost;
+            updateElevenSliderReadouts();
+            saveSettings();
+            addLog("↺ Đã khôi phục thông số giọng ElevenLabs về chuẩn giọng kể chuyện trầm ấm (0.50 / 0.75 / 0.15 / 1.00x).", "info");
+        });
+    }
+
+    // Script Review Modal Event Listeners
+    if (btnReopenReviewModal) {
+        btnReopenReviewModal.addEventListener('click', () => {
+            if (activeReviewSession && scriptReviewModal) {
+                scriptReviewModal.style.display = 'flex';
+                if (reviewModalAlert) reviewModalAlert.style.display = 'none';
+                resizeAllReviewTextareas();
+            }
+        });
+    }
+
+    if (btnReviewMinimize) {
+        btnReviewMinimize.addEventListener('click', () => {
+            if (scriptReviewModal) scriptReviewModal.style.display = 'none';
+            if (btnReopenReviewModal && activeReviewSession) {
+                btnReopenReviewModal.style.display = 'flex';
+            }
+        });
+    }
+
+    if (btnReviewSelectAll) {
+        btnReviewSelectAll.addEventListener('click', () => setAllReviewChecked(true));
+    }
+
+    if (btnReviewDeselectAll) {
+        btnReviewDeselectAll.addEventListener('click', () => setAllReviewChecked(false));
+    }
+
+    if (btnReviewInvert) {
+        btnReviewInvert.addEventListener('click', invertReviewSelection);
+    }
+
+    if (btnReviewCancel) {
+        btnReviewCancel.addEventListener('click', () => finalizeReviewModal('cancel'));
+    }
+
+    if (btnReviewSubOnly) {
+        btnReviewSubOnly.addEventListener('click', () => finalizeReviewModal('sub_only'));
+    }
+
+    if (btnReviewApproveVoice) {
+        btnReviewApproveVoice.addEventListener('click', () => finalizeReviewModal('approve_voice'));
     }
 
     btnProcess.addEventListener('click', () => {
@@ -1550,6 +1710,321 @@ GUIDELINES:
                 req.end();
             }
         });
+    }
+
+    function makeHttpBinaryRequest(urlStr, options = {}, postData = null) {
+        return new Promise((resolve, reject) => {
+            const parsedUrl = urlModule.parse(urlStr);
+            const isHttps = parsedUrl.protocol === 'https:';
+            const client = isHttps ? https : http;
+
+            const reqOptions = {
+                protocol: parsedUrl.protocol,
+                hostname: parsedUrl.hostname,
+                port: parsedUrl.port || (isHttps ? 443 : 80),
+                path: parsedUrl.path,
+                method: options.method || 'GET',
+                headers: options.headers || {}
+            };
+
+            const req = client.request(reqOptions, (res) => {
+                const chunks = [];
+                res.on('data', (chunk) => chunks.push(chunk));
+                res.on('end', () => {
+                    resolve({
+                        statusCode: res.statusCode,
+                        headers: res.headers,
+                        buffer: Buffer.concat(chunks)
+                    });
+                });
+            });
+
+            req.on('error', (err) => reject(err));
+
+            if (postData) {
+                req.write(postData);
+            }
+            req.end();
+        });
+    }
+
+    // ==========================================
+    // ELEVENLABS API: QUOTA, VOICES, MODELS & PREVIEW
+    // ==========================================
+    function stopVoicePreview() {
+        if (currentPreviewAudio) {
+            try {
+                currentPreviewAudio.pause();
+                currentPreviewAudio.currentTime = 0;
+            } catch (e) {}
+            currentPreviewAudio = null;
+        }
+        if (btnPreviewVoice) {
+            btnPreviewVoice.textContent = '🔊 Nghe thử';
+            btnPreviewVoice.classList.remove('playing');
+        }
+    }
+
+    function previewSelectedVoice() {
+        if (currentPreviewAudio) {
+            stopVoicePreview();
+            return;
+        }
+
+        const voiceId = elevenVoiceIdSelect ? elevenVoiceIdSelect.value : '';
+        if (!voiceId) {
+            addLog("⚠️ Vui lòng chọn một giọng đọc ElevenLabs trước khi nghe thử!", "warning");
+            return;
+        }
+
+        let previewUrl = '';
+        const meta = elevenVoicesMap.get(voiceId);
+        if (meta && meta.preview_url) {
+            previewUrl = meta.preview_url;
+        } else if (elevenVoiceIdSelect && elevenVoiceIdSelect.selectedOptions && elevenVoiceIdSelect.selectedOptions[0]) {
+            previewUrl = elevenVoiceIdSelect.selectedOptions[0].getAttribute('data-preview-url') || '';
+        }
+
+        if (!previewUrl) {
+            addLog("⚠️ Giọng đọc này không có đường dẫn nghe thử (preview_url).", "warning");
+            return;
+        }
+
+        try {
+            const audio = new Audio(previewUrl);
+            currentPreviewAudio = audio;
+            if (btnPreviewVoice) {
+                btnPreviewVoice.textContent = '⏹️ Dừng';
+                btnPreviewVoice.classList.add('playing');
+            }
+            audio.addEventListener('ended', stopVoicePreview);
+            audio.addEventListener('error', () => {
+                addLog("❌ Không thể phát audio nghe thử cho giọng đọc này.", "error");
+                stopVoicePreview();
+            });
+            const playPromise = audio.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+                playPromise.catch((err) => {
+                    addLog(`❌ Lỗi phát nghe thử: ${err.message || err}`, "error");
+                    stopVoicePreview();
+                });
+            }
+        } catch (err) {
+            addLog(`❌ Không thể khởi tạo trình phát nghe thử: ${err.message}`, "error");
+            stopVoicePreview();
+        }
+    }
+
+    function populateElevenVoicesDropdown(voicesList, preferredVoiceId = '') {
+        if (!elevenVoiceIdSelect) return;
+        elevenVoicesMap.clear();
+        elevenVoiceIdSelect.innerHTML = '';
+
+        const myVoices = [];
+        const premadeVoices = [];
+
+        for (const v of voicesList) {
+            if (!v || !v.voice_id) continue;
+            const cat = String(v.category || '').toLowerCase();
+            const entry = {
+                voice_id: v.voice_id,
+                name: v.name || v.voice_id,
+                category: cat,
+                preview_url: v.preview_url || '',
+                accent: (v.labels && v.labels.accent) ? v.labels.accent : ''
+            };
+            elevenVoicesMap.set(entry.voice_id, entry);
+            if (cat === 'premade') {
+                premadeVoices.push(entry);
+            } else {
+                myVoices.push(entry);
+            }
+        }
+
+        const buildOption = (v) => {
+            const opt = document.createElement('option');
+            opt.value = v.voice_id;
+            const labelExtra = v.accent ? ` (${v.accent})` : (v.category && v.category !== 'premade' ? ` [${v.category}]` : '');
+            opt.textContent = `${v.name}${labelExtra}`;
+            if (v.preview_url) opt.setAttribute('data-preview-url', v.preview_url);
+            return opt;
+        };
+
+        if (myVoices.length > 0) {
+            const grpMy = document.createElement('optgroup');
+            grpMy.label = `My Voices / Cloned (${myVoices.length})`;
+            myVoices.forEach(v => grpMy.appendChild(buildOption(v)));
+            elevenVoiceIdSelect.appendChild(grpMy);
+        }
+
+        if (premadeVoices.length > 0) {
+            const grpPre = document.createElement('optgroup');
+            grpPre.label = `Premade (${premadeVoices.length})`;
+            premadeVoices.forEach(v => grpPre.appendChild(buildOption(v)));
+            elevenVoiceIdSelect.appendChild(grpPre);
+        }
+
+        if (myVoices.length === 0 && premadeVoices.length === 0) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = '-- Không tìm thấy giọng nào --';
+            elevenVoiceIdSelect.appendChild(opt);
+        }
+
+        const targetId = preferredVoiceId || localStorage.getItem('actionsub_eleven_voice_id') || '';
+        if (targetId && elevenVoicesMap.has(targetId)) {
+            elevenVoiceIdSelect.value = targetId;
+        }
+
+        if (elevenVoiceCountTag) {
+            elevenVoiceCountTag.textContent = `${myVoices.length + premadeVoices.length} giọng`;
+        }
+    }
+
+    function populateElevenModelsDropdown(modelsList, preferredModelId = '') {
+        if (!elevenModelIdSelect) return;
+        const ttsModels = Array.isArray(modelsList) && modelsList.length > 0 ? modelsList : FALLBACK_ELEVEN_MODELS;
+        const currentSelected = preferredModelId || elevenModelIdSelect.value || localStorage.getItem('actionsub_eleven_model_id') || 'eleven_flash_v2_5';
+
+        elevenModelIdSelect.innerHTML = '';
+        for (const m of ttsModels) {
+            if (!m || !m.model_id) continue;
+            const opt = document.createElement('option');
+            opt.value = m.model_id;
+            opt.textContent = m.name ? `${m.model_id} — ${m.name}` : m.model_id;
+            elevenModelIdSelect.appendChild(opt);
+        }
+
+        const hasSelected = Array.from(elevenModelIdSelect.options).some(o => o.value === currentSelected);
+        if (hasSelected) {
+            elevenModelIdSelect.value = currentSelected;
+        } else if (elevenModelIdSelect.options.length > 0) {
+            const preferFlash = Array.from(elevenModelIdSelect.options).find(o => o.value === 'eleven_flash_v2_5');
+            elevenModelIdSelect.value = preferFlash ? preferFlash.value : elevenModelIdSelect.options[0].value;
+        }
+    }
+
+    function updateElevenQuotaUI(subData) {
+        if (!subData || typeof subData.character_limit !== 'number') return;
+        const limit = Number(subData.character_limit) || 0;
+        const used = Number(subData.character_count) || 0;
+        const remaining = Math.max(0, limit - used);
+        const remStr = remaining.toLocaleString('en-US');
+        const limStr = limit.toLocaleString('en-US');
+        const displayText = `Còn lại: ${remStr} / ${limStr} ký tự`;
+
+        if (elevenQuotaBadge) {
+            elevenQuotaBadge.textContent = `Còn lại: ${remStr} ký tự`;
+            elevenQuotaBadge.style.display = 'inline-block';
+        }
+        if (elevenQuotaBar && elevenQuotaText) {
+            elevenQuotaText.textContent = displayText;
+            elevenQuotaBar.style.display = 'flex';
+        }
+        if (elevenTierTag) {
+            elevenTierTag.textContent = subData.tier ? String(subData.tier) : 'API';
+        }
+    }
+
+    async function loadElevenLabsData(silent = false) {
+        const apiKey = elevenApiKeyInput ? elevenApiKeyInput.value.trim() : '';
+        if (!apiKey) {
+            if (!silent) {
+                addLog("⚠️ Vui lòng nhập ElevenLabs API Key trước khi kiểm tra & tải giọng!", "warning");
+                if (elevenApiKeyInput) elevenApiKeyInput.focus();
+            }
+            return false;
+        }
+
+        saveSettings();
+        if (btnLoadElevenData) btnLoadElevenData.disabled = true;
+        if (elevenFetchSpinner) elevenFetchSpinner.style.display = 'inline-block';
+        if (!silent) addLog("🔗 Đang kết nối ElevenLabs API (kiểm tra hạn mức, tải danh sách giọng & models)...", "info");
+
+        const headers = { 'xi-api-key': apiKey, 'Accept': 'application/json' };
+
+        try {
+            const [subRes, voicesRes, modelsRes] = await Promise.all([
+                makeHttpRequest('https://api.elevenlabs.io/v1/user/subscription', { method: 'GET', headers }),
+                makeHttpRequest('https://api.elevenlabs.io/v1/voices', { method: 'GET', headers }),
+                makeHttpRequest('https://api.elevenlabs.io/v1/models', { method: 'GET', headers })
+            ]);
+
+            if (voicesRes.statusCode === 401 || subRes.statusCode === 401) {
+                throw new Error("ElevenLabs API Key không hợp lệ (HTTP 401 Unauthorized).");
+            }
+
+            // 1. Subscription / Quota
+            let quotaSummary = '';
+            if (subRes.statusCode >= 200 && subRes.statusCode < 300) {
+                try {
+                    const subData = JSON.parse(subRes.body);
+                    updateElevenQuotaUI(subData);
+                    const remaining = Math.max(0, (subData.character_limit || 0) - (subData.character_count || 0));
+                    quotaSummary = `Còn lại: ${remaining.toLocaleString('en-US')} / ${(subData.character_limit || 0).toLocaleString('en-US')} ký tự`;
+                } catch (e) {}
+            }
+
+            // 2. Voices
+            let loadedVoicesCount = 0;
+            if (voicesRes.statusCode >= 200 && voicesRes.statusCode < 300) {
+                const vData = JSON.parse(voicesRes.body);
+                const voices = Array.isArray(vData.voices) ? vData.voices : [];
+                loadedVoicesCount = voices.length;
+                populateElevenVoicesDropdown(voices, elevenVoiceIdSelect ? elevenVoiceIdSelect.value : '');
+                try {
+                    const compactCache = voices.map(v => ({
+                        voice_id: v.voice_id,
+                        name: v.name,
+                        category: v.category,
+                        preview_url: v.preview_url || '',
+                        labels: v.labels ? { accent: v.labels.accent || '' } : {}
+                    }));
+                    localStorage.setItem('actionsub_eleven_voices_cache', JSON.stringify(compactCache));
+                } catch (e) {}
+            } else {
+                throw new Error(`Không tải được danh sách giọng (HTTP ${voicesRes.statusCode}): ${voicesRes.body.slice(0, 180)}`);
+            }
+
+            // 3. Models (filter can_do_text_to_speech === true)
+            let loadedModelsCount = 0;
+            if (modelsRes.statusCode >= 200 && modelsRes.statusCode < 300) {
+                try {
+                    const rawModels = JSON.parse(modelsRes.body);
+                    const ttsModels = Array.isArray(rawModels)
+                        ? rawModels.filter(m => m && m.can_do_text_to_speech === true)
+                        : [];
+                    if (ttsModels.length > 0) {
+                        loadedModelsCount = ttsModels.length;
+                        populateElevenModelsDropdown(ttsModels, elevenModelIdSelect ? elevenModelIdSelect.value : '');
+                        try {
+                            const compactModels = ttsModels.map(m => ({ model_id: m.model_id, name: m.name || m.model_id }));
+                            localStorage.setItem('actionsub_eleven_models_cache', JSON.stringify(compactModels));
+                        } catch (e) {}
+                    } else {
+                        populateElevenModelsDropdown(FALLBACK_ELEVEN_MODELS);
+                    }
+                } catch (e) {
+                    populateElevenModelsDropdown(FALLBACK_ELEVEN_MODELS);
+                }
+            } else {
+                populateElevenModelsDropdown(FALLBACK_ELEVEN_MODELS);
+            }
+
+            saveSettings();
+            if (!silent) {
+                addLog(`✅ Kết nối ElevenLabs thành công! Đã nạp ${loadedVoicesCount} giọng, ${loadedModelsCount || FALLBACK_ELEVEN_MODELS.length} TTS models${quotaSummary ? ` | ${quotaSummary}` : ''}.`, "success");
+            }
+            return true;
+        } catch (err) {
+            if (!silent) {
+                addLog(`❌ Lỗi kết nối ElevenLabs: ${err.message}`, "error");
+            }
+            return false;
+        } finally {
+            if (btnLoadElevenData) btnLoadElevenData.disabled = false;
+            if (elevenFetchSpinner) elevenFetchSpinner.style.display = 'none';
+        }
     }
 
     // ==========================================
