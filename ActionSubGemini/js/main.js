@@ -85,6 +85,50 @@ GUIDELINES:
     const subPosY = document.getElementById('subPosY');
     const maxCharsPerLine = document.getElementById('maxCharsPerLine');
 
+    // DOM Elements - ElevenLabs TTS
+    const elevenSectionCard = document.getElementById('elevenSectionCard');
+    const toggleElevenSectionBtn = document.getElementById('toggleElevenSectionBtn');
+    const elevenSectionBody = document.getElementById('elevenSectionBody');
+    const enableElevenTts = document.getElementById('enableElevenTts');
+    const elevenApiKeyInput = document.getElementById('elevenApiKey');
+    const toggleElevenApiKeyBtn = document.getElementById('toggleElevenApiKey');
+    const getElevenApiKeyLink = document.getElementById('getElevenApiKeyLink');
+    const btnLoadElevenData = document.getElementById('btnLoadElevenData');
+    const elevenFetchSpinner = document.getElementById('elevenFetchSpinner');
+    const elevenQuotaBadge = document.getElementById('elevenQuotaBadge');
+    const elevenQuotaBar = document.getElementById('elevenQuotaBar');
+    const elevenQuotaText = document.getElementById('elevenQuotaText');
+    const elevenTierTag = document.getElementById('elevenTierTag');
+    const elevenVoiceIdSelect = document.getElementById('elevenVoiceId');
+    const elevenVoiceCountTag = document.getElementById('elevenVoiceCountTag');
+    const btnPreviewVoice = document.getElementById('btnPreviewVoice');
+    const elevenModelIdSelect = document.getElementById('elevenModelId');
+    const elevenStability = document.getElementById('elevenStability');
+    const elevenStabilityVal = document.getElementById('elevenStabilityVal');
+    const elevenSimilarity = document.getElementById('elevenSimilarity');
+    const elevenSimilarityVal = document.getElementById('elevenSimilarityVal');
+    const elevenStyle = document.getElementById('elevenStyle');
+    const elevenStyleVal = document.getElementById('elevenStyleVal');
+    const elevenSpeed = document.getElementById('elevenSpeed');
+    const elevenSpeedVal = document.getElementById('elevenSpeedVal');
+    const elevenSpeakerBoost = document.getElementById('elevenSpeakerBoost');
+    const btnResetElevenVoice = document.getElementById('btnResetElevenVoice');
+
+    // DOM Elements - Script Review Modal
+    const btnReopenReviewModal = document.getElementById('btnReopenReviewModal');
+    const scriptReviewModal = document.getElementById('scriptReviewModal');
+    const btnReviewMinimize = document.getElementById('btnReviewMinimize');
+    const reviewSelectedCount = document.getElementById('reviewSelectedCount');
+    const reviewCharCount = document.getElementById('reviewCharCount');
+    const btnReviewSelectAll = document.getElementById('btnReviewSelectAll');
+    const btnReviewDeselectAll = document.getElementById('btnReviewDeselectAll');
+    const btnReviewInvert = document.getElementById('btnReviewInvert');
+    const reviewListContainer = document.getElementById('reviewListContainer');
+    const reviewModalAlert = document.getElementById('reviewModalAlert');
+    const btnReviewCancel = document.getElementById('btnReviewCancel');
+    const btnReviewSubOnly = document.getElementById('btnReviewSubOnly');
+    const btnReviewApproveVoice = document.getElementById('btnReviewApproveVoice');
+
     // DOM Elements - Action & Log
     const btnProcess = document.getElementById('btnProcess');
     const btnSpinner = document.getElementById('btnSpinner');
@@ -114,8 +158,26 @@ GUIDELINES:
     const toggleStyleSectionBtn = document.getElementById('toggleStyleSectionBtn');
     const engineStatus = document.getElementById('engineStatus');
 
+    // Default ElevenLabs Voice Settings (Giọng kể chuyện trầm ấm)
+    const DEFAULT_ELEVEN_VOICE_SETTINGS = {
+        stability: 0.50,
+        similarity_boost: 0.75,
+        style: 0.15,
+        speed: 1.00,
+        use_speaker_boost: true
+    };
+
+    const FALLBACK_ELEVEN_MODELS = [
+        { model_id: 'eleven_flash_v2_5', name: 'Eleven Flash v2.5 (Nhanh & Tiết kiệm)' },
+        { model_id: 'eleven_turbo_v2_5', name: 'Eleven Turbo v2.5 (Cân bằng)' },
+        { model_id: 'eleven_multilingual_v2', name: 'Eleven Multilingual v2 (Tự nhiên nhất)' }
+    ];
+
     // State
     let isProcessing = false;
+    let elevenVoicesMap = new Map(); // voice_id -> { name, category, preview_url }
+    let currentPreviewAudio = null;
+    let activeReviewSession = null; // { items, resolve }
 
     // ==========================================
     // INITIALIZATION & SETTINGS STORAGE
@@ -209,6 +271,58 @@ GUIDELINES:
             const savedMaxChars = localStorage.getItem('actionsub_max_chars');
             if (savedMaxChars && maxCharsPerLine) maxCharsPerLine.value = savedMaxChars;
 
+            // ElevenLabs TTS Settings
+            const savedElevenEnabled = localStorage.getItem('actionsub_eleven_enabled');
+            if (enableElevenTts) {
+                enableElevenTts.checked = savedElevenEnabled !== null ? (savedElevenEnabled === 'true') : true;
+            }
+            const savedElevenKey = localStorage.getItem('actionsub_eleven_api_key') || '';
+            if (elevenApiKeyInput && savedElevenKey) elevenApiKeyInput.value = savedElevenKey;
+
+            const savedStab = localStorage.getItem('actionsub_eleven_stability');
+            if (elevenStability) elevenStability.value = savedStab !== null ? savedStab : String(DEFAULT_ELEVEN_VOICE_SETTINGS.stability);
+
+            const savedSim = localStorage.getItem('actionsub_eleven_similarity');
+            if (elevenSimilarity) elevenSimilarity.value = savedSim !== null ? savedSim : String(DEFAULT_ELEVEN_VOICE_SETTINGS.similarity_boost);
+
+            const savedStyle = localStorage.getItem('actionsub_eleven_style');
+            if (elevenStyle) elevenStyle.value = savedStyle !== null ? savedStyle : String(DEFAULT_ELEVEN_VOICE_SETTINGS.style);
+
+            const savedSpeed = localStorage.getItem('actionsub_eleven_speed');
+            if (elevenSpeed) elevenSpeed.value = savedSpeed !== null ? savedSpeed : String(DEFAULT_ELEVEN_VOICE_SETTINGS.speed);
+
+            const savedBoost = localStorage.getItem('actionsub_eleven_speaker_boost');
+            if (elevenSpeakerBoost) {
+                elevenSpeakerBoost.checked = savedBoost !== null ? (savedBoost === 'true') : DEFAULT_ELEVEN_VOICE_SETTINGS.use_speaker_boost;
+            }
+
+            // Khôi phục danh sách giọng & model đã cache từ phiên trước (nếu có)
+            const cachedVoicesRaw = localStorage.getItem('actionsub_eleven_voices_cache');
+            if (cachedVoicesRaw) {
+                try {
+                    const cachedVoices = JSON.parse(cachedVoicesRaw);
+                    if (Array.isArray(cachedVoices) && cachedVoices.length > 0) {
+                        populateElevenVoicesDropdown(cachedVoices, localStorage.getItem('actionsub_eleven_voice_id') || '');
+                    }
+                } catch (e) {}
+            }
+
+            const cachedModelsRaw = localStorage.getItem('actionsub_eleven_models_cache');
+            const savedElevenModel = localStorage.getItem('actionsub_eleven_model_id') || 'eleven_flash_v2_5';
+            if (cachedModelsRaw) {
+                try {
+                    const cachedModels = JSON.parse(cachedModelsRaw);
+                    if (Array.isArray(cachedModels) && cachedModels.length > 0) {
+                        populateElevenModelsDropdown(cachedModels, savedElevenModel);
+                    }
+                } catch (e) {}
+            } else if (elevenModelIdSelect && savedElevenModel) {
+                const exists = Array.from(elevenModelIdSelect.options).some(o => o.value === savedElevenModel);
+                if (exists) elevenModelIdSelect.value = savedElevenModel;
+            }
+
+            updateElevenSliderReadouts();
+            updateElevenEnabledUI();
             updateStyleControlsVisibility();
 
             if (isNodeAvailable) {
@@ -248,9 +362,50 @@ GUIDELINES:
             if (subStrokeWidth) localStorage.setItem('actionsub_sub_stroke_width', subStrokeWidth.value);
             if (subPosY) localStorage.setItem('actionsub_sub_pos_y', subPosY.value);
             if (maxCharsPerLine) localStorage.setItem('actionsub_max_chars', maxCharsPerLine.value);
+
+            // Save ElevenLabs TTS settings
+            if (enableElevenTts) localStorage.setItem('actionsub_eleven_enabled', String(enableElevenTts.checked));
+            if (elevenApiKeyInput) localStorage.setItem('actionsub_eleven_api_key', elevenApiKeyInput.value.trim());
+            if (elevenVoiceIdSelect && elevenVoiceIdSelect.value) localStorage.setItem('actionsub_eleven_voice_id', elevenVoiceIdSelect.value);
+            if (elevenModelIdSelect && elevenModelIdSelect.value) localStorage.setItem('actionsub_eleven_model_id', elevenModelIdSelect.value);
+            if (elevenStability) localStorage.setItem('actionsub_eleven_stability', elevenStability.value);
+            if (elevenSimilarity) localStorage.setItem('actionsub_eleven_similarity', elevenSimilarity.value);
+            if (elevenStyle) localStorage.setItem('actionsub_eleven_style', elevenStyle.value);
+            if (elevenSpeed) localStorage.setItem('actionsub_eleven_speed', elevenSpeed.value);
+            if (elevenSpeakerBoost) localStorage.setItem('actionsub_eleven_speaker_boost', String(elevenSpeakerBoost.checked));
         } catch (e) {
             console.error("Save settings error:", e);
         }
+    }
+
+    function updateElevenSliderReadouts() {
+        if (elevenStability && elevenStabilityVal) {
+            elevenStabilityVal.textContent = Number(elevenStability.value).toFixed(2);
+        }
+        if (elevenSimilarity && elevenSimilarityVal) {
+            elevenSimilarityVal.textContent = Number(elevenSimilarity.value).toFixed(2);
+        }
+        if (elevenStyle && elevenStyleVal) {
+            elevenStyleVal.textContent = Number(elevenStyle.value).toFixed(2);
+        }
+        if (elevenSpeed && elevenSpeedVal) {
+            elevenSpeedVal.textContent = `${Number(elevenSpeed.value).toFixed(2)}x`;
+        }
+    }
+
+    function updateElevenEnabledUI() {
+        if (!elevenSectionBody || !enableElevenTts) return;
+        elevenSectionBody.classList.toggle('tts-disabled', !enableElevenTts.checked);
+    }
+
+    function getElevenVoiceSettings() {
+        return {
+            stability: elevenStability ? Number(elevenStability.value) : DEFAULT_ELEVEN_VOICE_SETTINGS.stability,
+            similarity_boost: elevenSimilarity ? Number(elevenSimilarity.value) : DEFAULT_ELEVEN_VOICE_SETTINGS.similarity_boost,
+            style: elevenStyle ? Number(elevenStyle.value) : DEFAULT_ELEVEN_VOICE_SETTINGS.style,
+            speed: elevenSpeed ? Number(elevenSpeed.value) : DEFAULT_ELEVEN_VOICE_SETTINGS.speed,
+            use_speaker_boost: elevenSpeakerBoost ? Boolean(elevenSpeakerBoost.checked) : DEFAULT_ELEVEN_VOICE_SETTINGS.use_speaker_boost
+        };
     }
 
     function updatePersonaUI(mode) {
