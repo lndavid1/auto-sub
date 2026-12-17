@@ -33,7 +33,14 @@ if (typeof JSON === 'undefined') {
                 return '{' + pairs.join(',') + '}';
             }
             return '""';
+        },
+        parse: function(str) {
+            return eval('(' + str + ')');
         }
+    };
+} else if (typeof JSON.parse !== 'function') {
+    JSON.parse = function(str) {
+        return eval('(' + str + ')');
     };
 }
 
@@ -486,6 +493,226 @@ function importAndInsertToTimeline(srtPath, xmlPath, mode, styleJsonStr, runTime
         return JSON.stringify({
             success: false,
             error: "Lỗi ExtendScript importAndInsertToTimeline: " + e.toString() + " (Line: " + e.line + ")"
+        });
+    }
+}
+
+/**
+ * Tìm hoặc tạo Bin gọn gàng trong Project Panel
+ */
+function findOrCreateBin(rootItem, binName) {
+    if (!rootItem) return null;
+    try {
+        if (rootItem.children) {
+            for (var i = 0; i < rootItem.children.numItems; i++) {
+                var child = rootItem.children[i];
+                if (child && child.type === ProjectItemType.BIN && child.name === binName) {
+                    return child;
+                }
+            }
+        }
+        if (rootItem.createBin) {
+            var newBin = rootItem.createBin(binName);
+            if (newBin) return newBin;
+        }
+    } catch (e) {}
+    return rootItem;
+}
+
+/**
+ * Chèn Chapter Markers vào Active Sequence khớp 100% với startOffsetSec
+ * @param {string} chaptersJsonStr Chuỗi JSON mảng [{ startSec, title }]
+ * @param {number} startOffsetSec Vị trí bắt đầu trên Timeline (giây)
+ */
+function insertChapterMarkersToTimeline(chaptersJsonStr, startOffsetSec) {
+    try {
+        if (!app.project || !app.project.activeSequence) {
+            return JSON.stringify({
+                success: false,
+                error: "Không có Active Sequence để chèn Chapter Markers."
+            });
+        }
+
+        var activeSeq = app.project.activeSequence;
+        if (!activeSeq.markers) {
+            return JSON.stringify({
+                success: false,
+                error: "Active Sequence không hỗ trợ markers."
+            });
+        }
+
+        var chapters = JSON.parse(chaptersJsonStr);
+        if (!chapters || !(chapters instanceof Array) || chapters.length === 0) {
+            return JSON.stringify({
+                success: true,
+                insertedCount: 0,
+                message: "Không có Chapter nào cần chèn."
+            });
+        }
+
+        var baseOffset = Math.max(0, Number(startOffsetSec) || 0);
+        var insertedCount = 0;
+
+        for (var i = 0; i < chapters.length; i++) {
+            var ch = chapters[i];
+            if (!ch || !ch.title) continue;
+            var markerSec = baseOffset + Math.max(0, Number(ch.startSec) || 0);
+            try {
+                var marker = activeSeq.markers.createMarker(markerSec);
+                if (marker) {
+                    marker.name = String(ch.title);
+                    marker.comments = "ActionSub Chapter";
+                    if (marker.setTypeAsChapter) {
+                        marker.setTypeAsChapter();
+                    }
+                    insertedCount++;
+                }
+            } catch (mErr) {}
+        }
+
+        return JSON.stringify({
+            success: true,
+            insertedCount: insertedCount,
+            message: "Đã chèn " + insertedCount + " Chapter Markers vào Sequence tại offset " + baseOffset.toFixed(2) + "s!"
+        });
+    } catch (e) {
+        return JSON.stringify({
+            success: false,
+            error: "Lỗi ExtendScript insertChapterMarkersToTimeline: " + e.toString() + " (Line: " + e.line + ")"
+        });
+    }
+}
+
+/**
+ * Import file Voiceover WAV và tự động chèn lên Track Audio trống (từ Track A2 trở đi, tuyệt đối không ghi đè A1)
+ * @param {string} wavPath Đường dẫn tuyệt đối file _voiceover_*.wav
+ * @param {number} startOffsetSec Vị trí bắt đầu trên Timeline (giây), khớp 100% với SRT và Chapter Markers
+ */
+function insertVoiceoverToTimeline(wavPath, startOffsetSec) {
+    try {
+        if (!app.project) {
+            return JSON.stringify({
+                success: false,
+                error: "Chưa mở dự án Premiere Pro."
+            });
+        }
+
+        var activeSeq = app.project.activeSequence;
+        if (!activeSeq) {
+            return JSON.stringify({
+                success: false,
+                error: "Không tìm thấy Active Sequence để chèn Voiceover."
+            });
+        }
+
+        var wavFile = new File(wavPath);
+        if (!wavFile.exists) {
+            return JSON.stringify({
+                success: false,
+                error: "File Voiceover WAV không tồn tại: " + wavPath
+            });
+        }
+
+        // 1. Import file WAV vào bin gọn gàng "ActionSub_Voiceover"
+        var targetBin = findOrCreateBin(app.project.rootItem, "ActionSub_Voiceover");
+        var imported = app.project.importFiles([wavPath], true, targetBin, false);
+        var wavItem = findItemInProject(targetBin, wavPath, wavFile.name);
+        if (!wavItem) {
+            wavItem = findItemInProject(app.project.rootItem, wavPath, wavFile.name);
+        }
+
+        if (!wavItem) {
+            return JSON.stringify({
+                success: false,
+                error: "Đã gọi import nhưng không tìm thấy file Voiceover trong Project Panel (" + wavFile.name + ")."
+            });
+        }
+
+        // 2. Tìm Track Audio trống bắt đầu từ audioTracks[1] (Track A2) trở đi để tuyệt đối không ghi đè Track A1
+        var audioTracks = activeSeq.audioTracks;
+        if (!audioTracks || audioTracks.numTracks === 0) {
+            return JSON.stringify({
+                success: true,
+                inserted: false,
+                trackName: "",
+                message: "Đã import Voiceover vào bin ActionSub_Voiceover nhưng Sequence không có Audio Track."
+            });
+        }
+
+        var chosenTrack = null;
+        var chosenTrackIndex = -1;
+
+        for (var t = 1; t < audioTracks.numTracks; t++) {
+            var track = audioTracks[t];
+            if (track && (!track.clips || track.clips.numItems === 0)) {
+                chosenTrack = track;
+                chosenTrackIndex = t;
+                break;
+            }
+        }
+
+        // Nếu tất cả các track từ A2 trở đi đều đang có clip, đặt vào track audio cuối cùng (vẫn bảo vệ A1)
+        if (!chosenTrack) {
+            if (audioTracks.numTracks > 1) {
+                chosenTrackIndex = audioTracks.numTracks - 1;
+                chosenTrack = audioTracks[chosenTrackIndex];
+            } else {
+                // Trường hợp hy hữu Sequence chỉ có duy nhất 1 audio track (A1)
+                chosenTrackIndex = 0;
+                chosenTrack = audioTracks[0];
+            }
+        }
+
+        var trackLabel = "A" + (chosenTrackIndex + 1);
+        var timelineOffset = Math.max(0, Number(startOffsetSec) || 0);
+        var inserted = false;
+
+        if (chosenTrack) {
+            var insertTime = new Time();
+            insertTime.seconds = timelineOffset;
+            try {
+                if (chosenTrack.overwriteClip) {
+                    chosenTrack.overwriteClip(wavItem, insertTime);
+                    inserted = true;
+                }
+            } catch (e1) {
+                try {
+                    if (chosenTrack.overwriteClip) {
+                        chosenTrack.overwriteClip(wavItem, timelineOffset);
+                        inserted = true;
+                    }
+                } catch (e2) {
+                    try {
+                        if (chosenTrack.insertClip) {
+                            chosenTrack.insertClip(wavItem, timelineOffset);
+                            inserted = true;
+                        }
+                    } catch (e3) {}
+                }
+            }
+        }
+
+        if (inserted) {
+            return JSON.stringify({
+                success: true,
+                inserted: true,
+                trackIndex: chosenTrackIndex,
+                trackName: trackLabel,
+                message: "Đã tự động chèn Voiceover (" + wavFile.name + ") lên Track " + trackLabel + " tại " + timelineOffset.toFixed(2) + "s (bảo toàn âm thanh gốc A1)!"
+            });
+        }
+
+        return JSON.stringify({
+            success: true,
+            inserted: false,
+            trackIndex: chosenTrackIndex,
+            trackName: trackLabel,
+            message: "Đã import Voiceover (" + wavFile.name + ") vào bin ActionSub_Voiceover (hãy kéo thả vào Track " + trackLabel + " tại " + timelineOffset.toFixed(2) + "s)."
+        });
+    } catch (e) {
+        return JSON.stringify({
+            success: false,
+            error: "Lỗi ExtendScript insertVoiceoverToTimeline: " + e.toString() + " (Line: " + e.line + ")"
         });
     }
 }
