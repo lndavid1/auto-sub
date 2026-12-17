@@ -103,6 +103,7 @@ GUIDELINES:
     const elevenVoiceCountTag = document.getElementById('elevenVoiceCountTag');
     const btnPreviewVoice = document.getElementById('btnPreviewVoice');
     const elevenModelIdSelect = document.getElementById('elevenModelId');
+    const elevenModelDesc = document.getElementById('elevenModelDesc');
     const elevenStability = document.getElementById('elevenStability');
     const elevenStabilityVal = document.getElementById('elevenStabilityVal');
     const elevenSimilarity = document.getElementById('elevenSimilarity');
@@ -167,6 +168,7 @@ GUIDELINES:
     const quickGeminiModel = document.getElementById('quickGeminiModel');
     const quickPersonaName = document.getElementById('quickPersonaName');
     const quickElevenVoice = document.getElementById('quickElevenVoice');
+    const quickElevenModel = document.getElementById('quickElevenModel');
     const quickElevenToggle = document.getElementById('quickElevenToggle');
     const btnQuickJumpVoice = document.getElementById('btnQuickJumpVoice');
     const btnQuickJumpSettings = document.getElementById('btnQuickJumpSettings');
@@ -195,14 +197,27 @@ GUIDELINES:
     };
 
     const FALLBACK_ELEVEN_MODELS = [
-        { model_id: 'eleven_flash_v2_5', name: 'Eleven Flash v2.5 (Nhanh & Tiết kiệm)' },
-        { model_id: 'eleven_turbo_v2_5', name: 'Eleven Turbo v2.5 (Cân bằng)' },
-        { model_id: 'eleven_multilingual_v2', name: 'Eleven Multilingual v2 (Tự nhiên nhất)' }
+        {
+            model_id: 'eleven_v4',
+            name: 'Eleven v4',
+            description: 'Nhanh nhất & Giàu cảm xúc — hỗ trợ 90+ ngôn ngữ.'
+        },
+        {
+            model_id: 'eleven_v3',
+            name: 'Eleven v3',
+            description: 'Biểu cảm cao, tự nhiên giàu ngữ điệu — hỗ trợ 70+ ngôn ngữ.'
+        },
+        {
+            model_id: 'eleven_multilingual_v2',
+            name: 'Eleven Multilingual v2',
+            description: 'Ổn định nhất, bám sát chất giọng gốc — hỗ trợ 29 ngôn ngữ.'
+        }
     ];
 
     // State
     let isProcessing = false;
     let elevenVoicesMap = new Map(); // voice_id -> { name, category, preview_url }
+    let elevenModelsMap = new Map(); // model_id -> { model_id, name, description, priority }
     let currentPreviewAudio = null;
     let activeReviewSession = null; // { items, resolve }
     let activeMainTab = 'run';
@@ -338,23 +353,42 @@ GUIDELINES:
             }
 
             const cachedModelsRaw = localStorage.getItem('actionsub_eleven_models_cache');
-            const savedElevenModel = localStorage.getItem('actionsub_eleven_model_id') || 'eleven_flash_v2_5';
+            let savedElevenModel = localStorage.getItem('actionsub_eleven_model_id') || 'eleven_v4';
+            const migratedV4 = localStorage.getItem('actionsub_eleven_model_v4_migrated') === 'true';
+            if (!migratedV4) {
+                if (/2_5|2\.5/i.test(savedElevenModel)) {
+                    savedElevenModel = 'eleven_v4';
+                    localStorage.setItem('actionsub_eleven_model_id', 'eleven_v4');
+                }
+                localStorage.setItem('actionsub_eleven_model_v4_migrated', 'true');
+            }
+
+            let initialModelsLoaded = false;
             if (cachedModelsRaw) {
                 try {
                     const cachedModels = JSON.parse(cachedModelsRaw);
                     if (Array.isArray(cachedModels) && cachedModels.length > 0) {
                         populateElevenModelsDropdown(cachedModels, savedElevenModel);
+                        initialModelsLoaded = true;
                     }
                 } catch (e) {}
-            } else if (elevenModelIdSelect && savedElevenModel) {
-                const exists = Array.from(elevenModelIdSelect.options).some(o => o.value === savedElevenModel);
-                if (exists) elevenModelIdSelect.value = savedElevenModel;
+            }
+            if (!initialModelsLoaded) {
+                populateElevenModelsDropdown(FALLBACK_ELEVEN_MODELS, savedElevenModel);
             }
 
             updateElevenSliderReadouts();
             updateElevenEnabledUI();
+            updateElevenModelDescUI();
             updateStyleControlsVisibility();
             syncQuickOverviewBar();
+
+            // Tự động đồng bộ danh sách model TTS thực tế từ /v1/models ngay khi khởi động nếu đã có API Key
+            if (savedElevenKey && isNodeAvailable) {
+                setTimeout(() => {
+                    syncElevenModelsFromApi(savedElevenKey, true).catch(() => {});
+                }, 400);
+            }
 
             if (isNodeAvailable) {
                 engineStatus.textContent = `Node ${process.version}`;
@@ -468,6 +502,18 @@ GUIDELINES:
         return opt.textContent.replace(/\s*\([^)]*\)\s*$/g, '').trim();
     }
 
+    function getShortElevenModelName() {
+        const modelId = (elevenModelIdSelect && elevenModelIdSelect.value) ? elevenModelIdSelect.value : 'eleven_v4';
+        const meta = elevenModelsMap.get(modelId);
+        const lowerId = modelId.toLowerCase();
+        const lowerName = (meta && meta.name) ? meta.name.toLowerCase() : '';
+        if (lowerId === 'eleven_v4' || /\bv4\b/i.test(lowerName) || /_v4(?:$|_)/i.test(lowerId)) return 'Eleven v4';
+        if (lowerId === 'eleven_v3' || /\bv3\b/i.test(lowerName) || /_v3(?:$|_)/i.test(lowerId)) return 'Eleven v3';
+        if (lowerId === 'eleven_multilingual_v2' || lowerName.includes('multilingual v2')) return 'Multilingual v2';
+        if (meta && meta.name) return meta.name.replace(/^Eleven\s+/i, '').trim();
+        return modelId;
+    }
+
     function syncQuickOverviewBar() {
         const currentModel = (modelNameInput && modelNameInput.value.trim()) ? modelNameInput.value.trim() : 'gemini-3.8-flash';
         if (headerBadge) headerBadge.textContent = currentModel;
@@ -480,7 +526,11 @@ GUIDELINES:
 
         const ttsOn = enableElevenTts ? enableElevenTts.checked : true;
         const voiceName = getShortVoiceDisplayName();
+        const elevenModelShort = getShortElevenModelName();
 
+        if (quickElevenModel) {
+            quickElevenModel.textContent = elevenModelShort;
+        }
         if (quickElevenToggle) {
             quickElevenToggle.checked = ttsOn;
         }
@@ -497,10 +547,13 @@ GUIDELINES:
         }
         if (headerElevenBadge) {
             headerElevenBadge.classList.toggle('off', !ttsOn);
+            headerElevenBadge.title = `ElevenLabs TTS (${elevenModelShort}) — Nhấn để mở tab Giọng đọc`;
             if (!ttsOn) {
                 headerElevenBadge.textContent = '🎙️ Voice: Tắt';
             } else {
-                headerElevenBadge.textContent = voiceName ? `🎙️ ${voiceName}` : '🎙️ Voice: Bật';
+                headerElevenBadge.textContent = voiceName
+                    ? `🎙️ ${voiceName} • ${elevenModelShort}`
+                    : `🎙️ ${elevenModelShort}`;
             }
         }
     }
@@ -1235,7 +1288,10 @@ GUIDELINES:
     }
 
     if (elevenModelIdSelect) {
-        elevenModelIdSelect.addEventListener('change', saveSettings);
+        elevenModelIdSelect.addEventListener('change', () => {
+            updateElevenModelDescUI();
+            saveSettings();
+        });
     }
 
     [elevenStability, elevenSimilarity, elevenStyle, elevenSpeed].forEach(slider => {
@@ -2137,27 +2193,139 @@ GUIDELINES:
         syncQuickOverviewBar();
     }
 
+    function getElevenModelPriority(m) {
+        const id = String((m && m.model_id) || '').toLowerCase();
+        const name = String((m && m.name) || '').toLowerCase();
+        if (id === 'eleven_v4' || /\bv4\b/.test(name) || /_v4(?:$|_)/.test(id)) return 1;
+        if (id === 'eleven_v3' || /\bv3\b/.test(name) || /_v3(?:$|_)/.test(id)) return 2;
+        if (id === 'eleven_multilingual_v2' || name.includes('multilingual v2')) return 3;
+        return 99;
+    }
+
+    function getDefaultModelDescription(m, priority) {
+        if (m && m.description && String(m.description).trim().length > 0) {
+            return String(m.description).trim();
+        }
+        if (priority === 1) return 'Nhanh nhất & Giàu cảm xúc — hỗ trợ 90+ ngôn ngữ.';
+        if (priority === 2) return 'Biểu cảm cao, giàu ngữ điệu tự nhiên — hỗ trợ 70+ ngôn ngữ (stability tự làm tròn về 0.0 / 0.5 / 1.0).';
+        if (priority === 3) return 'Ổn định nhất, bám sát chất giọng gốc — hỗ trợ 29 ngôn ngữ.';
+        return 'Model thế hệ cũ (Legacy) từ tài khoản ElevenLabs.';
+    }
+
+    function updateElevenModelDescUI() {
+        if (!elevenModelDesc || !elevenModelIdSelect) return;
+        const selectedId = elevenModelIdSelect.value || 'eleven_v4';
+        const meta = elevenModelsMap.get(selectedId);
+        const priority = meta ? meta.priority : getElevenModelPriority({ model_id: selectedId, name: '' });
+        const desc = getDefaultModelDescription(meta, priority);
+        elevenModelDesc.textContent = desc;
+    }
+
     function populateElevenModelsDropdown(modelsList, preferredModelId = '') {
         if (!elevenModelIdSelect) return;
-        const ttsModels = Array.isArray(modelsList) && modelsList.length > 0 ? modelsList : FALLBACK_ELEVEN_MODELS;
-        const currentSelected = preferredModelId || elevenModelIdSelect.value || localStorage.getItem('actionsub_eleven_model_id') || 'eleven_flash_v2_5';
+        const rawList = Array.isArray(modelsList) && modelsList.length > 0 ? modelsList : FALLBACK_ELEVEN_MODELS;
+        const currentSelected = preferredModelId || elevenModelIdSelect.value || localStorage.getItem('actionsub_eleven_model_id') || 'eleven_v4';
 
-        elevenModelIdSelect.innerHTML = '';
-        for (const m of ttsModels) {
-            if (!m || !m.model_id) continue;
+        elevenModelsMap.clear();
+        const recommended = [];
+        const legacy = [];
+        const seenIds = new Set();
+
+        for (const m of rawList) {
+            if (!m || !m.model_id || seenIds.has(m.model_id)) continue;
+            seenIds.add(m.model_id);
+            const priority = getElevenModelPriority(m);
+            const cleanName = (m.name && String(m.name).trim()) ? String(m.name).trim() : m.model_id;
+            const entry = {
+                model_id: m.model_id,
+                name: cleanName,
+                description: getDefaultModelDescription(m, priority),
+                priority: priority
+            };
+            elevenModelsMap.set(entry.model_id, entry);
+            if (priority <= 3) {
+                recommended.push(entry);
+            } else {
+                legacy.push(entry);
+            }
+        }
+
+        // Sắp xếp tuyệt đối: 1. Eleven v4 -> 2. Eleven v3 -> 3. Eleven Multilingual v2
+        recommended.sort((a, b) => a.priority - b.priority);
+
+        const buildModelOpt = (m) => {
             const opt = document.createElement('option');
             opt.value = m.model_id;
-            opt.textContent = m.name ? `${m.model_id} — ${m.name}` : m.model_id;
-            elevenModelIdSelect.appendChild(opt);
+            opt.textContent = `${m.name} [${m.model_id}]`;
+            return opt;
+        };
+
+        elevenModelIdSelect.innerHTML = '';
+
+        if (recommended.length > 0) {
+            const grpRec = document.createElement('optgroup');
+            grpRec.label = 'Model khuyên dùng';
+            recommended.forEach(m => grpRec.appendChild(buildModelOpt(m)));
+            elevenModelIdSelect.appendChild(grpRec);
         }
 
-        const hasSelected = Array.from(elevenModelIdSelect.options).some(o => o.value === currentSelected);
-        if (hasSelected) {
-            elevenModelIdSelect.value = currentSelected;
-        } else if (elevenModelIdSelect.options.length > 0) {
-            const preferFlash = Array.from(elevenModelIdSelect.options).find(o => o.value === 'eleven_flash_v2_5');
-            elevenModelIdSelect.value = preferFlash ? preferFlash.value : elevenModelIdSelect.options[0].value;
+        if (legacy.length > 0) {
+            const grpLeg = document.createElement('optgroup');
+            grpLeg.label = 'Model cũ (Legacy)';
+            legacy.forEach(m => grpLeg.appendChild(buildModelOpt(m)));
+            elevenModelIdSelect.appendChild(grpLeg);
         }
+
+        const allOptions = Array.from(elevenModelIdSelect.options);
+        const exactMatch = allOptions.find(o => o.value === currentSelected);
+        if (exactMatch) {
+            elevenModelIdSelect.value = exactMatch.value;
+        } else {
+            // Nếu ID lưu trước là alias mặc định (vd: eleven_v4 / eleven_v3) mà API trả ID thật hơi khác, khớp theo cùng tier ưu tiên
+            const prefPriority = getElevenModelPriority({ model_id: currentSelected, name: '' });
+            const sameTier = recommended.find(m => m.priority === prefPriority);
+            if (sameTier) {
+                elevenModelIdSelect.value = sameTier.model_id;
+            } else if (allOptions.length > 0) {
+                elevenModelIdSelect.value = allOptions[0].value;
+            }
+        }
+
+        updateElevenModelDescUI();
+        syncQuickOverviewBar();
+    }
+
+    async function syncElevenModelsFromApi(apiKey, silent = true) {
+        if (!apiKey) return [];
+        const headers = { 'xi-api-key': apiKey, 'Accept': 'application/json' };
+        try {
+            const modelsRes = await makeHttpRequest('https://api.elevenlabs.io/v1/models', { method: 'GET', headers });
+            if (modelsRes.statusCode >= 200 && modelsRes.statusCode < 300) {
+                const rawModels = JSON.parse(modelsRes.body);
+                const ttsModels = Array.isArray(rawModels)
+                    ? rawModels.filter(m => m && m.can_do_text_to_speech === true)
+                    : [];
+                if (ttsModels.length > 0) {
+                    const preferred = elevenModelIdSelect ? elevenModelIdSelect.value : (localStorage.getItem('actionsub_eleven_model_id') || 'eleven_v4');
+                    populateElevenModelsDropdown(ttsModels, preferred);
+                    try {
+                        const compactModels = ttsModels.map(m => ({
+                            model_id: m.model_id,
+                            name: m.name || m.model_id,
+                            description: m.description || ''
+                        }));
+                        localStorage.setItem('actionsub_eleven_models_cache', JSON.stringify(compactModels));
+                    } catch (e) {}
+                    if (elevenModelIdSelect && elevenModelIdSelect.value) {
+                        localStorage.setItem('actionsub_eleven_model_id', elevenModelIdSelect.value);
+                    }
+                    return ttsModels;
+                }
+            }
+        } catch (e) {
+            if (!silent) addLog(`⚠️ Không thể đồng bộ danh sách model ElevenLabs: ${e.message}`, "warning");
+        }
+        return [];
     }
 
     function updateElevenQuotaUI(subData) {
@@ -2254,7 +2422,11 @@ GUIDELINES:
                         loadedModelsCount = ttsModels.length;
                         populateElevenModelsDropdown(ttsModels, elevenModelIdSelect ? elevenModelIdSelect.value : '');
                         try {
-                            const compactModels = ttsModels.map(m => ({ model_id: m.model_id, name: m.name || m.model_id }));
+                            const compactModels = ttsModels.map(m => ({
+                                model_id: m.model_id,
+                                name: m.name || m.model_id,
+                                description: m.description || ''
+                            }));
                             localStorage.setItem('actionsub_eleven_models_cache', JSON.stringify(compactModels));
                         } catch (e) {}
                     } else {
@@ -4266,30 +4438,63 @@ ${JSON.stringify(condensedScript)}`;
     // ==========================================
     // PHẦN 3: SINH VOICE ELEVENLABS & ĐỒNG BỘ THỜI GIAN BẰNG FFMPEG
     // ==========================================
+    function snapStabilityForV3(val) {
+        const num = Number(val);
+        if (isNaN(num)) return 0.5;
+        if (num < 0.25) return 0.0;
+        if (num < 0.75) return 0.5;
+        return 1.0;
+    }
+
     async function requestElevenLabsTtsLine(apiKey, voiceId, modelId, voiceSettings, text, previousText, nextText, outMp3Path) {
         const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`;
         const maxRetries = 3;
-        let includeSpeed = true;
+        const modelMeta = elevenModelsMap.get(modelId);
+        const modelNameLower = (modelMeta && modelMeta.name) ? modelMeta.name.toLowerCase() : '';
+        const isV3Model = /(?:^|_)v3(?:$|_)/i.test(modelId) || /\bv3\b/i.test(modelNameLower);
+
+        // payloadMode: 0 = Đầy đủ (voice_settings + context), 1 = Tinh gọn an toàn (chỉ stability + similarity_boost), 2 = Tối giản tuyệt đối (text + model_id)
+        let payloadMode = 0;
         let lastError = null;
 
         for (let attempt = 1; attempt <= maxRetries; attempt++) {
-            const settingsPayload = {
-                stability: Number(voiceSettings.stability),
-                similarity_boost: Number(voiceSettings.similarity_boost),
-                style: Number(voiceSettings.style),
-                use_speaker_boost: Boolean(voiceSettings.use_speaker_boost)
-            };
-            if (includeSpeed && typeof voiceSettings.speed === 'number' && !isNaN(voiceSettings.speed)) {
-                settingsPayload.speed = Number(voiceSettings.speed);
-            }
+            const rawStability = Number(voiceSettings.stability);
+            const effectiveStability = isV3Model ? snapStabilityForV3(rawStability) : (isNaN(rawStability) ? 0.5 : rawStability);
+            const effectiveSimilarity = isNaN(Number(voiceSettings.similarity_boost)) ? 0.75 : Number(voiceSettings.similarity_boost);
 
-            const bodyObj = {
-                text: text,
-                model_id: modelId,
-                voice_settings: settingsPayload
-            };
-            if (previousText) bodyObj.previous_text = previousText;
-            if (nextText) bodyObj.next_text = nextText;
+            let bodyObj;
+            if (payloadMode === 0) {
+                const settingsPayload = {
+                    stability: effectiveStability,
+                    similarity_boost: effectiveSimilarity,
+                    style: Number(voiceSettings.style),
+                    use_speaker_boost: Boolean(voiceSettings.use_speaker_boost)
+                };
+                if (typeof voiceSettings.speed === 'number' && !isNaN(voiceSettings.speed)) {
+                    settingsPayload.speed = Number(voiceSettings.speed);
+                }
+                bodyObj = {
+                    text: text,
+                    model_id: modelId,
+                    voice_settings: settingsPayload
+                };
+                if (previousText) bodyObj.previous_text = previousText;
+                if (nextText) bodyObj.next_text = nextText;
+            } else if (payloadMode === 1) {
+                bodyObj = {
+                    text: text,
+                    model_id: modelId,
+                    voice_settings: {
+                        stability: isV3Model ? snapStabilityForV3(effectiveStability) : effectiveStability,
+                        similarity_boost: effectiveSimilarity
+                    }
+                };
+            } else {
+                bodyObj = {
+                    text: text,
+                    model_id: modelId
+                };
+            }
 
             const payloadStr = JSON.stringify(bodyObj);
 
@@ -4312,11 +4517,13 @@ ${JSON.stringify(condensedScript)}`;
                     return outMp3Path;
                 }
 
-                const errBody = res.buffer ? res.buffer.toString('utf8').slice(0, 300) : '';
+                const errBody = res.buffer ? res.buffer.toString('utf8').slice(0, 320) : '';
 
-                // Nếu model không hỗ trợ tham số speed -> thử lại không có speed
-                if ((res.statusCode === 400 || res.statusCode === 422) && includeSpeed && errBody.toLowerCase().includes('speed')) {
-                    includeSpeed = false;
+                // Cơ chế Fallback thông minh khi model mới (v3/v4) từ chối tham số mở rộng (HTTP 400 / 422)
+                if ((res.statusCode === 400 || res.statusCode === 422) && payloadMode < 2) {
+                    payloadMode++;
+                    const modeDesc = payloadMode === 1 ? 'payload tinh gọn an toàn (chỉ giữ text, model_id, stability, similarity_boost)' : 'payload tối giản (text + model_id)';
+                    addLog(`⚠️ ElevenLabs HTTP ${res.statusCode} trên model "${modelId}": ${errBody} ➔ Tự động gửi lại với ${modeDesc}...`, "warning");
                     attempt--;
                     continue;
                 }
@@ -4731,7 +4938,7 @@ ${JSON.stringify(condensedScript)}`;
 
                 const elevenApiKey = elevenApiKeyInput ? elevenApiKeyInput.value.trim() : '';
                 const selectedVoiceId = elevenVoiceIdSelect ? elevenVoiceIdSelect.value : '';
-                const selectedElevenModel = (elevenModelIdSelect && elevenModelIdSelect.value) ? elevenModelIdSelect.value : 'eleven_flash_v2_5';
+                const selectedElevenModel = (elevenModelIdSelect && elevenModelIdSelect.value) ? elevenModelIdSelect.value : 'eleven_v4';
                 const voiceSettings = getElevenVoiceSettings();
                 saveSettings();
 
