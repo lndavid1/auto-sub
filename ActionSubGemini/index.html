@@ -125,6 +125,126 @@
                 </label>
             </section>
 
+            <!-- CARD 2.5: Giọng đọc AI (ElevenLabs TTS) (Collapsible) -->
+            <section class="ui-card eleven-section" id="elevenSectionCard">
+                <div class="eleven-section-header" id="toggleElevenSectionBtn" title="Nhấn để thu gọn/mở rộng cấu hình ElevenLabs TTS">
+                    <div class="eleven-header-left">
+                        <span class="ui-card-title">🎙️ GIỌNG ĐỌC AI (ELEVENLABS TTS)</span>
+                        <span class="eleven-quota-badge" id="elevenQuotaBadge" style="display: none;">Còn lại: --</span>
+                    </div>
+                    <div class="eleven-header-right">
+                        <label class="toggle-switch" title="Bật/Tắt sinh giọng đọc AI ElevenLabs" onclick="event.stopPropagation()">
+                            <input type="checkbox" id="enableElevenTts" checked>
+                            <span class="toggle-slider"></span>
+                        </label>
+                        <span class="collapse-chevron" id="elevenCollapseIcon">▾</span>
+                    </div>
+                </div>
+
+                <div class="eleven-section-body" id="elevenSectionBody">
+                    <!-- ElevenLabs API Key -->
+                    <div class="form-group">
+                        <label for="elevenApiKey">
+                            <span>ElevenLabs API Key</span>
+                            <a id="getElevenApiKeyLink" title="Mở trang lấy API Key ElevenLabs">Lấy API Key ↗</a>
+                        </label>
+                        <div class="input-with-button">
+                            <div class="input-container" style="flex: 1;">
+                                <input type="password" id="elevenApiKey" placeholder="Nhập sk_..." autocomplete="off" spellcheck="false">
+                                <button type="button" class="btn-toggle-eye" id="toggleElevenApiKey" title="Ẩn/Hiện ElevenLabs API Key">👁️</button>
+                            </div>
+                            <button type="button" class="btn-secondary btn-eleven-connect" id="btnLoadElevenData" title="Kiểm tra hạn mức & tải danh sách giọng + model ElevenLabs">
+                                <span id="elevenFetchSpinner" class="spinner" style="width: 10px; height: 10px; margin-right: 2px;"></span>
+                                <span>🔗 Kiểm tra &amp; Tải Giọng</span>
+                            </button>
+                        </div>
+                        <div class="eleven-quota-bar" id="elevenQuotaBar" style="display: none;">
+                            <span class="eleven-quota-text" id="elevenQuotaText">Còn lại: -- / -- ký tự</span>
+                            <span class="eleven-tier-tag" id="elevenTierTag"></span>
+                        </div>
+                    </div>
+
+                    <!-- Voice Selector & Preview -->
+                    <div class="form-group">
+                        <label for="elevenVoiceId">
+                            <span>Chọn Giọng đọc (Voice)</span>
+                            <span class="optional-tag" id="elevenVoiceCountTag">Chưa tải</span>
+                        </label>
+                        <div class="input-with-button">
+                            <select id="elevenVoiceId" style="flex: 1;">
+                                <option value="">-- Bấm "Kiểm tra &amp; Tải Giọng" để nạp --</option>
+                            </select>
+                            <button type="button" class="btn-secondary btn-preview-voice" id="btnPreviewVoice" title="Nghe thử giọng đọc đang chọn">
+                                🔊 Nghe thử
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Model Selector -->
+                    <div class="form-group">
+                        <label for="elevenModelId">
+                            <span>Chọn Model TTS</span>
+                            <span class="optional-tag">Text-to-Speech</span>
+                        </label>
+                        <select id="elevenModelId">
+                            <option value="eleven_flash_v2_5" selected>eleven_flash_v2_5 (Flash v2.5 — Nhanh &amp; Tiết kiệm)</option>
+                            <option value="eleven_turbo_v2_5">eleven_turbo_v2_5 (Turbo v2.5 — Cân bằng)</option>
+                            <option value="eleven_multilingual_v2">eleven_multilingual_v2 (Multilingual v2 — Tự nhiên nhất)</option>
+                        </select>
+                    </div>
+
+                    <!-- Voice Settings Sliders -->
+                    <div class="voice-settings-box">
+                        <div class="voice-settings-header">
+                            <span class="voice-settings-title">🎛️ Tinh chỉnh thông số giọng (Voice Settings)</span>
+                            <button type="button" class="btn-reset-voice" id="btnResetElevenVoice" title="Khôi phục chuẩn giọng kể chuyện trầm ấm">↺ Mặc định</button>
+                        </div>
+
+                        <div class="slider-grid">
+                            <div class="slider-row">
+                                <div class="slider-label-row">
+                                    <label for="elevenStability">Stability (Độ ổn định)</label>
+                                    <span class="slider-val" id="elevenStabilityVal">0.50</span>
+                                </div>
+                                <input type="range" id="elevenStability" min="0.00" max="1.00" step="0.05" value="0.50">
+                            </div>
+
+                            <div class="slider-row">
+                                <div class="slider-label-row">
+                                    <label for="elevenSimilarity">Similarity Boost (Độ giống giọng gốc)</label>
+                                    <span class="slider-val" id="elevenSimilarityVal">0.75</span>
+                                </div>
+                                <input type="range" id="elevenSimilarity" min="0.00" max="1.00" step="0.05" value="0.75">
+                            </div>
+
+                            <div class="slider-row">
+                                <div class="slider-label-row">
+                                    <label for="elevenStyle">Style Exaggeration (Nhấn nhá cảm xúc)</label>
+                                    <span class="slider-val" id="elevenStyleVal">0.15</span>
+                                </div>
+                                <input type="range" id="elevenStyle" min="0.00" max="1.00" step="0.05" value="0.15">
+                            </div>
+
+                            <div class="slider-row">
+                                <div class="slider-label-row">
+                                    <label for="elevenSpeed">Speed (Tốc độ nói)</label>
+                                    <span class="slider-val" id="elevenSpeedVal">1.00x</span>
+                                </div>
+                                <input type="range" id="elevenSpeed" min="0.70" max="1.20" step="0.05" value="1.00">
+                            </div>
+                        </div>
+
+                        <label class="checkbox-group compact-checkbox">
+                            <input type="checkbox" id="elevenSpeakerBoost" checked>
+                            <div class="checkbox-label">
+                                <span class="title">Use Speaker Boost</span>
+                                <span class="desc">Tăng độ rõ nét &amp; ấm áp của chất giọng gốc</span>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+            </section>
+
             <!-- CARD 3: Kiểu Chữ & Timeline Settings (Collapsible) -->
             <section class="ui-card style-section" id="styleSectionCard">
                 <div class="style-section-header" id="toggleStyleSectionBtn" title="Nhấn để đóng/mở cài đặt kiểu chữ">
@@ -220,11 +340,16 @@
 
         <!-- Pinned Bottom Dock: Action Button + Progress + Enhanced Log Card -->
         <div class="bottom-dock">
-            <!-- Action Button -->
-            <button type="button" id="btnProcess" class="btn-primary">
-                <span class="spinner" id="btnSpinner"></span>
-                <span id="btnText">⚡ Phân Tích Hành Vi &amp; Tạo SRT</span>
-            </button>
+            <!-- Action Buttons -->
+            <div class="action-buttons-stack">
+                <button type="button" id="btnReopenReviewModal" class="btn-reopen-review" style="display: none;">
+                    📝 Mở lại bảng duyệt kịch bản
+                </button>
+                <button type="button" id="btnProcess" class="btn-primary">
+                    <span class="spinner" id="btnSpinner"></span>
+                    <span id="btnText">⚡ Phân Tích Hành Vi, Tạo SRT &amp; Voice</span>
+                </button>
+            </div>
 
             <!-- Progress Bar -->
             <div class="progress-bar-container" id="progressBarContainer">
@@ -265,14 +390,14 @@
                             <div class="tracker-progress-fill" id="trackerProgressFill"></div>
                         </div>
                         <div class="tracker-counters">
-                            <span class="tracker-counter-done">Đã xong: <strong id="trackerDoneCount">0 / 5</strong> công việc</span>
-                            <span class="tracker-counter-remain">Còn lại: <strong id="trackerRemainCount">5</strong> việc chưa hoàn thành</span>
+                            <span class="tracker-counter-done">Đã xong: <strong id="trackerDoneCount">0 / 7</strong> công việc</span>
+                            <span class="tracker-counter-remain">Còn lại: <strong id="trackerRemainCount">7</strong> việc chưa hoàn thành</span>
                         </div>
                     </div>
 
                     <!-- Phần B & C: Có thể thu gọn nhanh -->
                     <div class="tracker-collapsible" id="trackerCollapsible">
-                        <!-- Phần B: Danh Sách 5 Chặng Chính -->
+                        <!-- Phần B: Danh Sách 7 Chặng Chính -->
                         <div class="tracker-stages" id="trackerStages">
                             <div class="stage-pill pending" data-stage="proxy">
                                 <span class="stage-icon">○</span>
@@ -289,6 +414,14 @@
                             <div class="stage-pill pending" data-stage="step2">
                                 <span class="stage-icon">○</span>
                                 <span class="stage-label">Bước 2: Biên tập</span>
+                            </div>
+                            <div class="stage-pill pending" data-stage="step3">
+                                <span class="stage-icon">○</span>
+                                <span class="stage-label">Bước 3: Tạo Chapters</span>
+                            </div>
+                            <div class="stage-pill pending" data-stage="voice">
+                                <span class="stage-icon">○</span>
+                                <span class="stage-label">Duyệt &amp; Sinh Voice</span>
                             </div>
                             <div class="stage-pill pending" data-stage="timeline">
                                 <span class="stage-icon">○</span>
@@ -314,9 +447,49 @@
 
             <!-- Footer -->
             <footer class="footer">
-                <span>CEP 11/12 • Two-Pass Storyline AI</span>
+                <span>CEP 11/12 • Two-Pass AI + ElevenLabs Voice</span>
                 <span id="engineStatus">Ready</span>
             </footer>
+        </div>
+    </div>
+
+    <!-- MODAL DUYỆT KỊCH BẢN TRƯỚC KHI SINH VOICE -->
+    <div class="review-modal-overlay" id="scriptReviewModal" style="display: none;">
+        <div class="review-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="reviewModalTitle">
+            <!-- Sticky Header -->
+            <div class="review-modal-header">
+                <div class="review-header-top">
+                    <h2 class="review-modal-title" id="reviewModalTitle">📝 DUYỆT KỊCH BẢN TRƯỚC KHI SINH VOICE</h2>
+                    <button type="button" class="btn-review-minimize" id="btnReviewMinimize" title="Thu nhỏ tạm để xem Timeline / cấu hình (có thể mở lại bất cứ lúc nào)">✕</button>
+                </div>
+                <div class="review-stats-row">
+                    <div class="review-stats-text">
+                        Đã chọn: <strong id="reviewSelectedCount">0 / 0</strong> câu
+                        <span class="review-stats-sep">|</span>
+                        Ước tính: <strong id="reviewCharCount">0</strong> ký tự ElevenLabs
+                    </div>
+                </div>
+                <div class="review-toolbar">
+                    <button type="button" class="btn-review-tool" id="btnReviewSelectAll">☑️ Chọn tất cả</button>
+                    <button type="button" class="btn-review-tool" id="btnReviewDeselectAll">⬜ Bỏ chọn tất cả</button>
+                    <button type="button" class="btn-review-tool" id="btnReviewInvert">🔄 Đảo ngược chọn</button>
+                </div>
+            </div>
+
+            <!-- Scrollable Script List -->
+            <div class="review-modal-body" id="reviewListContainer"></div>
+
+            <!-- Inline Warning Alert (e.g. Missing API Key / Voice) -->
+            <div class="review-modal-alert" id="reviewModalAlert" style="display: none;"></div>
+
+            <!-- Sticky Footer -->
+            <div class="review-modal-footer">
+                <button type="button" class="btn-review-cancel" id="btnReviewCancel">❌ Hủy bỏ</button>
+                <div class="review-footer-primary-group">
+                    <button type="button" class="btn-review-sub-only" id="btnReviewSubOnly">📄 Chỉ chèn Sub &amp; Chapters (Bỏ qua Voice)</button>
+                    <button type="button" class="btn-review-approve" id="btnReviewApproveVoice">🎙️ Duyệt &amp; Sinh Voice + Chèn Timeline</button>
+                </div>
+            </div>
         </div>
     </div>
 
