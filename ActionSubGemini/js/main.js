@@ -124,6 +124,7 @@ GUIDELINES:
     const btnReviewSelectAll = document.getElementById('btnReviewSelectAll');
     const btnReviewDeselectAll = document.getElementById('btnReviewDeselectAll');
     const btnReviewInvert = document.getElementById('btnReviewInvert');
+    const btnToggleReviewVi = document.getElementById('btnToggleReviewVi');
     const reviewListContainer = document.getElementById('reviewListContainer');
     const reviewModalAlert = document.getElementById('reviewModalAlert');
     const btnReviewCancel = document.getElementById('btnReviewCancel');
@@ -223,6 +224,7 @@ GUIDELINES:
     let activeMainTab = 'run';
     let latestVideoChapters = [];
     let latestTimelineOffsetSec = 0;
+    let showReviewViRef = true;
 
     // ==========================================
     // INITIALIZATION & SETTINGS STORAGE
@@ -241,7 +243,7 @@ GUIDELINES:
             if (modelNameInput) modelNameInput.value = savedModel;
             if (headerBadge) headerBadge.textContent = savedModel;
 
-            const savedLang = localStorage.getItem('actionsub_gemini_lang') || 'Tiếng Việt';
+            const savedLang = localStorage.getItem('actionsub_gemini_lang') || 'English';
             const langExists = Array.from(targetLanguageSelect.options).some(o => o.value === savedLang);
             if (langExists) {
                 targetLanguageSelect.value = savedLang;
@@ -382,6 +384,10 @@ GUIDELINES:
             updateElevenModelDescUI();
             updateStyleControlsVisibility();
             syncQuickOverviewBar();
+
+            const savedShowVi = localStorage.getItem('actionsub_show_review_vi');
+            showReviewViRef = savedShowVi !== null ? (savedShowVi === 'true') : true;
+            updateReviewViVisibilityUI();
 
             // Tự động đồng bộ danh sách model TTS thực tế từ /v1/models ngay khi khởi động nếu đã có API Key
             if (savedElevenKey && isNodeAvailable) {
@@ -1435,6 +1441,14 @@ GUIDELINES:
 
     if (btnReviewInvert) {
         btnReviewInvert.addEventListener('click', invertReviewSelection);
+    }
+
+    if (btnToggleReviewVi) {
+        btnToggleReviewVi.addEventListener('click', () => {
+            showReviewViRef = !showReviewViRef;
+            try { localStorage.setItem('actionsub_show_review_vi', String(showReviewViRef)); } catch (e) {}
+            updateReviewViVisibilityUI();
+        });
     }
 
     if (btnReviewCancel) {
@@ -3274,14 +3288,16 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
             ? `Chủ đề / Cốt truyện chính của video (chỉ dùng để hiểu bối cảnh, TUYỆT ĐỐI KHÔNG nói toạc tên món đồ hay kết quả ở câu đầu): "${storyContext.trim()}".`
             : `Chủ đề chính của video: Tự đọc lướt toàn bộ mảng câu từ đầu đến cuối để nắm trình tự thật của cả video trước khi viết.`;
 
-        const isEnglishTarget = language.toLowerCase().includes('english') || language.toLowerCase().includes('tiếng anh') || language.toLowerCase() === 'en';
-        const targetLangNote = isEnglishTarget
-            ? 'Natural Spoken American English (Authentic 65+ US workshop craftsman talking casually to camera)'
-            : `${language} (Văn nói mộc mạc, tự nhiên như bác thợ già Mỹ 65+ đang vừa làm vừa tâm tình trước máy quay)`;
+        // Khóa cứng ngôn ngữ đầu ra chính ("text") là 100% Tiếng Anh Mỹ 65+ cho Voice ElevenLabs & Premiere SRT,
+        // đồng thời sinh kèm trường "vi" chứa bản dịch tiếng Việt tự nhiên để người dùng duyệt nhanh trong Tab 2.
+        const targetLangNote = '100% Natural Spoken American English ONLY for "text" (Authentic 65+ US workshop craftsman talking casually to camera) + Natural Vietnamese reference translation for "vi"';
 
         const step2SystemInstruction =
 `You are Step 2: Storyline Unifier & Authentic US Workshop Narrator (Male, 65+) for the channel "Creative Inventions".
 Before rewriting ANY line, scan the ENTIRE chronological list from id 1 to the last id so you understand the full real sequence of the video.
+MANDATORY LANGUAGE LOCK:
+- The primary field "text" MUST ALWAYS be written in 100% natural spoken American English (used directly for ElevenLabs English Voiceover and Premiere Pro SRT subtitles — NEVER put Vietnamese in "text").
+- Alongside every "text", you MUST also include a field "vi" containing a natural, accurate Vietnamese translation of that exact English sentence, strictly for the editor's reference during script review.
 Your assigned Story Angle for THIS video ONLY is:
 - Angle: ${selectedAngle.name}
 - Mood & Approach: ${selectedAngle.directive}
@@ -3402,11 +3418,15 @@ Ngôn ngữ đầu ra bắt buộc cho trường "text": ${targetLangNote}.
 - Giữ cao trào đến cuối: Tuyệt đối không tuyên bố đã xong hay bắt đầu trình diễn thành quả ở giữa chừng khi phía sau vẫn còn thao tác. Chỉ đẩy cao trào chứng minh hiệu quả thực tế ở đúng 2-3 câu cuối (từ id ${finalClimaxStartId} đến id ${totalItems}).
 
 ===================================================================
-8. QUY TẮC KỸ THUẬT BẮT BUỘC (KHÓA CỨNG ID & TIMESTAMP)
+8. QUY TẮC KỸ THUẬT BẮT BUỘC (KHÓA CỨNG ID, TIMESTAMP & SCHEMA SONG NGỮ EN/VI)
 ===================================================================
 1. KHOÁ CỨNG 100% SỐ LƯỢNG CÂU VÀ MÃ "id": Nhận mảng đầu vào có ${totalItems} câu thì BẮT BUỘC trả ra đúng ${totalItems} câu với "id" giữ nguyên tuyệt đối từ 1 đến ${totalItems} (không xóa câu, không gộp câu, không bỏ sót bất kỳ id nào).
 2. CÁC CÂU LIÊN TIẾP CÙNG MỘT THAO TÁC DÀI: Không lặp lại mô tả thao tác đó — dùng các slot tiếp nối để chèn chuyện phiếm gara, câu hỏi gợi bình luận hoặc dẫn tự nhiên sang bước tiếp theo.
-3. ĐỊNH DẠNG ĐẦU RA: Chỉ trả về duy nhất mảng JSON hợp lệ theo cấu trúc: \`[{"id": 1, "text": "..."}, {"id": 2, "text": "..."}, ...]\`.
+3. KHÓA CỨNG NGÔN NGỮ:
+   - Trường "text": BẮT BUỘC 100% Tiếng Anh (Natural Spoken American English, giọng bác thợ Mỹ 65+), dùng trực tiếp để sinh Voice ElevenLabs và chèn SRT Timeline. TUYỆT ĐỐI KHÔNG chèn tiếng Việt vào trường "text".
+   - Trường "vi": Bản dịch Tiếng Việt tự nhiên, sát nghĩa tương ứng với câu "text" đó, CHỈ dùng để hiển thị tham khảo khi duyệt.
+4. ĐỊNH DẠNG ĐẦU RA: Chỉ trả về duy nhất mảng JSON hợp lệ theo cấu trúc:
+\`[{"id": 1, "text": "English script sentence...", "vi": "Bản dịch tiếng Việt tương ứng..."}, {"id": 2, "text": "...", "vi": "..."}]\`.
 
 MẢNG JSON ĐẦU VÀO (${totalItems} PHẦN TỬ):
 ${JSON.stringify(payloadForAI, null, 2)}`;
@@ -3443,13 +3463,13 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
                 generationConfig: {
                     temperature: 0.9,
                     topP: 0.95,
-                    maxOutputTokens: 8192,
+                    maxOutputTokens: 16384,
                     responseMimeType: "application/json"
                 }
             });
 
             try {
-                addLog(`🧠 [Bước 2 - Lần ${attempt + 1}/${maxAttempts}] Đang gửi ${sourceItems.length} câu lên model "${currentModel}"...`, "info");
+                addLog(`🧠 [Bước 2 - Lần ${attempt + 1}/${maxAttempts}] Đang gửi ${sourceItems.length} câu lên model "${currentModel}" (EN Voice/SRT + VI tham khảo)...`, "info");
                 const res = await makeHttpRequest(generateUrl, {
                     method: 'POST',
                     headers: {
@@ -3474,26 +3494,44 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
                     throw new Error("Không phân tích được mảng JSON hợp lệ từ kết quả Bước 2.");
                 }
 
-                const rewrittenMap = new Map();
+                const rewrittenTextMap = new Map();
+                const rewrittenViMap = new Map();
                 for (const entry of rewrittenArray) {
                     if (entry && entry.id !== undefined && typeof entry.text === 'string' && entry.text.trim().length > 0) {
-                        rewrittenMap.set(Number(entry.id), entry.text.replace(/\r?\n/g, ' ').trim());
+                        const entryId = Number(entry.id);
+                        rewrittenTextMap.set(entryId, entry.text.replace(/\r?\n/g, ' ').trim());
+                        if (typeof entry.vi === 'string' && entry.vi.trim().length > 0) {
+                            rewrittenViMap.set(entryId, entry.vi.replace(/\r?\n/g, ' ').trim());
+                        }
                     }
                 }
 
-                if (rewrittenMap.size === 0) {
+                if (rewrittenTextMap.size === 0) {
                     throw new Error("Mảng JSON từ Bước 2 không chứa nội dung text hợp lệ.");
                 }
 
                 promoteWorkingModel(candidates, currentModel);
 
-                // Ghép phần "text" đã biên tập vào đúng "time" gốc theo từng "id"
-                const finalBlocks = sourceItems.map((origItem) => {
-                    const refinedText = rewrittenMap.get(origItem.id) || origItem.text;
-                    return `${origItem.id}\r\n${origItem.time}\r\n${refinedText}`;
+                // Ghép phần "text" tiếng Anh vào đúng "time" gốc theo từng "id" (tuyệt đối không đưa "vi" vào SRT)
+                const structuredSegments = sourceItems.map((origItem) => {
+                    const refinedEnText = rewrittenTextMap.get(origItem.id) || origItem.text;
+                    const refViText = rewrittenViMap.get(origItem.id) || '';
+                    return {
+                        id: origItem.id,
+                        startSec: origItem.startSec,
+                        endSec: origItem.endSec,
+                        timecode: origItem.time,
+                        text: refinedEnText,
+                        viText: refViText
+                    };
                 });
 
-                return finalBlocks.join('\r\n\r\n') + '\r\n\r\n';
+                const finalBlocks = structuredSegments.map((seg) => `${seg.id}\r\n${seg.timecode}\r\n${seg.text}`);
+
+                return {
+                    srt: finalBlocks.join('\r\n\r\n') + '\r\n\r\n',
+                    segments: structuredSegments
+                };
             } catch (err) {
                 lastError = err;
                 const errMsg = (err && err.message) ? err.message : String(err);
@@ -4303,6 +4341,17 @@ ${JSON.stringify(condensedScript)}`;
         resolver({ action, approvedSegments });
     }
 
+    function updateReviewViVisibilityUI() {
+        if (reviewListContainer) {
+            reviewListContainer.classList.toggle('hide-vi-ref', !showReviewViRef);
+        }
+        if (btnToggleReviewVi) {
+            btnToggleReviewVi.classList.toggle('active', showReviewViRef);
+            btnToggleReviewVi.setAttribute('aria-pressed', showReviewViRef ? 'true' : 'false');
+            btnToggleReviewVi.textContent = showReviewViRef ? '🇻🇳 Hiện dịch VI' : '🇻🇳 Đang ẩn dịch VI';
+        }
+    }
+
     function openScriptReviewModal(segments) {
         return new Promise((resolve) => {
             const items = (segments || []).map((seg, idx) => {
@@ -4317,6 +4366,7 @@ ${JSON.stringify(condensedScript)}`;
                     endStr: msToTimeStr(endMs),
                     timecode: tc,
                     text: String(seg.text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim(),
+                    viText: String(seg.viText || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim(),
                     checked: true
                 };
             });
@@ -4379,6 +4429,14 @@ ${JSON.stringify(condensedScript)}`;
                     meta.appendChild(durSpan);
                     meta.appendChild(excludedBadge);
 
+                    // Phía trên (Chính - Có thể sửa): Tiếng Anh cho Voice & Timeline
+                    const enBlock = document.createElement('div');
+                    enBlock.className = 'review-en-block';
+
+                    const enLabel = document.createElement('span');
+                    enLabel.className = 'review-lang-label en';
+                    enLabel.textContent = '🇺🇸 EN • Voice & Timeline';
+
                     const ta = document.createElement('textarea');
                     ta.className = 'review-textarea';
                     ta.rows = 1;
@@ -4390,8 +4448,27 @@ ${JSON.stringify(condensedScript)}`;
                         updateReviewStats();
                     });
 
+                    enBlock.appendChild(enLabel);
+                    enBlock.appendChild(ta);
+
+                    // Phía dưới (Phụ - Chỉ đọc tham khảo): Bản dịch Tiếng Việt (tuyệt đối không xuất ra SRT / Voice)
+                    const viBox = document.createElement('div');
+                    viBox.className = 'review-vi-box';
+
+                    const viLabel = document.createElement('span');
+                    viLabel.className = 'review-lang-label vi';
+                    viLabel.textContent = '🇻🇳 VI • Bản dịch tham khảo';
+
+                    const viTextEl = document.createElement('div');
+                    viTextEl.className = 'review-vi-text';
+                    viTextEl.textContent = item.viText || '(Chưa có bản dịch tiếng Việt cho câu này)';
+
+                    viBox.appendChild(viLabel);
+                    viBox.appendChild(viTextEl);
+
                     content.appendChild(meta);
-                    content.appendChild(ta);
+                    content.appendChild(enBlock);
+                    content.appendChild(viBox);
 
                     card.appendChild(cbWrap);
                     card.appendChild(content);
@@ -4401,6 +4478,7 @@ ${JSON.stringify(condensedScript)}`;
                 reviewListContainer.appendChild(frag);
             }
 
+            updateReviewViVisibilityUI();
             showReviewModalAlert('');
             updateReviewStats();
 
@@ -4604,83 +4682,40 @@ ${JSON.stringify(condensedScript)}`;
         return mp3Paths;
     }
 
-    async function runFfmpegAudioMixBatch(entries, outWavPath, tempFilesTracker, batchTag) {
-        const workDir = getSafeWorkDir();
-        const inputArgs = ['-y'];
-        const filterLines = [];
-        const mixLabels = [];
+    function writeWavPcmHeader(buffer, dataSize, sampleRate = 48000, channels = 2, bitsPerSample = 16) {
+        const blockAlign = channels * (bitsPerSample / 8); // 4 bytes
+        const byteRate = sampleRate * blockAlign;          // 192000 bytes/s
 
-        for (let idx = 0; idx < entries.length; idx++) {
-            const entry = entries[idx];
-            inputArgs.push('-i', entry.filePath);
-
-            const chainParts = ['aresample=48000', 'aformat=sample_fmts=fltp:channel_layouts=stereo'];
-            if (entry.tempo && entry.tempo > 1.005) {
-                chainParts.push(`atempo=${entry.tempo.toFixed(3)}`);
-            }
-            if (entry.delayMs && entry.delayMs > 0) {
-                chainParts.push(`adelay=${entry.delayMs}|${entry.delayMs}`);
-            }
-
-            const label = `a${idx}`;
-            filterLines.push(`[${idx}:a]${chainParts.join(',')}[${label}]`);
-            mixLabels.push(`[${label}]`);
-        }
-
-        const runWithNormalizeOption = async (useNormalizeZero) => {
-            const lines = [...filterLines];
-            let finalMap = mixLabels[0];
-
-            if (entries.length > 1) {
-                if (useNormalizeZero) {
-                    lines.push(`${mixLabels.join('')}amix=inputs=${entries.length}:duration=longest:dropout_transition=0:normalize=0[aout]`);
-                } else {
-                    lines.push(`${mixLabels.join('')}amix=inputs=${entries.length}:duration=longest:dropout_transition=0,volume=${entries.length}[aout]`);
-                }
-                finalMap = '[aout]';
-            }
-
-            const scriptPath = path.join(workDir, `voice_filter_${batchTag}_${Date.now()}.txt`);
-            tempFilesTracker.push(scriptPath);
-            fs.writeFileSync(scriptPath, lines.join(';\n'), 'utf8');
-
-            const args = [
-                ...inputArgs,
-                '-filter_complex_script', scriptPath,
-                '-map', finalMap,
-                '-ar', '48000',
-                '-ac', '2',
-                '-c:a', 'pcm_s16le',
-                outWavPath
-            ];
-
-            try {
-                await runFfmpegCommand(args);
-            } finally {
-                try { if (fs.existsSync(scriptPath)) fs.unlinkSync(scriptPath); } catch (e) {}
-            }
-        };
-
-        try {
-            await runWithNormalizeOption(true);
-        } catch (err) {
-            const msg = String(err && err.message ? err.message : err).toLowerCase();
-            if (entries.length > 1 && msg.includes('normalize')) {
-                addLog('⚠️ Phiên bản FFmpeg cũ không hỗ trợ amix normalize=0, tự động dùng bộ bù âm lượng tương đương...', 'warning');
-                await runWithNormalizeOption(false);
-            } else {
-                throw err;
-            }
-        }
+        buffer.write('RIFF', 0, 4, 'ascii');
+        buffer.writeUInt32LE(36 + dataSize, 4);
+        buffer.write('WAVE', 8, 4, 'ascii');
+        buffer.write('fmt ', 12, 4, 'ascii');
+        buffer.writeUInt32LE(16, 16);             // PCM Subchunk1Size
+        buffer.writeUInt16LE(1, 20);              // AudioFormat = 1 (PCM)
+        buffer.writeUInt16LE(channels, 22);       // NumChannels = 2 (Stereo)
+        buffer.writeUInt32LE(sampleRate, 24);     // SampleRate = 48000Hz
+        buffer.writeUInt32LE(byteRate, 28);       // ByteRate = 192000
+        buffer.writeUInt16LE(blockAlign, 32);     // BlockAlign = 4
+        buffer.writeUInt16LE(bitsPerSample, 34);  // BitsPerSample = 16
+        buffer.write('data', 36, 4, 'ascii');
+        buffer.writeUInt32LE(dataSize, 40);
     }
 
     async function buildSyncedVoiceoverWav(approvedSegments, mp3Paths, outputWavPath, runTimestamp, tempFilesTracker) {
         const workDir = getSafeWorkDir();
-        addLog(`🎛️ Đang đo thời lượng & đồng bộ thông minh (Smart Gap-Aware Sync) cho ${approvedSegments.length} đoạn voice...`, "info");
+        const SAMPLE_RATE = 48000;
+        const CHANNELS = 2;
+        const BITS_PER_SAMPLE = 16;
+        const BYTES_PER_FRAME = CHANNELS * (BITS_PER_SAMPLE / 8); // 4 bytes per stereo 16-bit frame
+        const TAIL_PADDING_FRAMES = 24000; // 0.5s đệm cuối
 
-        const mixEntries = [];
+        addLog(`🎛️ Đang giải mã PCM 48kHz & đồng bộ thông minh (Node.js Direct PCM Mixer — tương thích 100% FFmpeg 8.x) cho ${approvedSegments.length} đoạn voice...`, "info");
+
+        const pcmItems = [];
+        const tempPcmPaths = [];
         let compressedCount = 0;
 
+        // Bước 1: Giải mã từng file tts_line_${i}.mp3 -> tts_line_${i}.pcm bằng lệnh FFmpeg siêu cơ bản (không dùng filter_complex_script / filter_complex)
         for (let i = 0; i < approvedSegments.length; i++) {
             const seg = approvedSegments[i];
             const mp3Path = mp3Paths[i];
@@ -4703,50 +4738,82 @@ ${JSON.stringify(condensedScript)}`;
                 }
             }
 
-            const delayMs = Math.max(0, Math.round(seg.startSec * 1000));
-            mixEntries.push({
-                filePath: mp3Path,
-                tempo: tempo,
-                delayMs: delayMs
+            const pcmPath = path.join(workDir, `tts_line_${i}_${runTimestamp}.pcm`);
+            tempFilesTracker.push(pcmPath);
+            tempPcmPaths.push(pcmPath);
+
+            const decodeArgs = ['-y', '-i', mp3Path];
+            if (tempo > 1.005) {
+                decodeArgs.push('-af', `atempo=${tempo.toFixed(3)}`);
+            }
+            decodeArgs.push('-ar', String(SAMPLE_RATE), '-ac', String(CHANNELS), '-f', 's16le', pcmPath);
+
+            await runFfmpegCommand(decodeArgs);
+
+            if (!fs.existsSync(pcmPath)) {
+                throw new Error(`Không giải mã được file PCM cho câu #${seg.id}.`);
+            }
+
+            const pcmBuf = fs.readFileSync(pcmPath);
+            const lineFrames = Math.floor(pcmBuf.length / BYTES_PER_FRAME);
+            const startFrame = Math.max(0, Math.round((Number(seg.startSec) || 0) * SAMPLE_RATE));
+
+            pcmItems.push({
+                id: seg.id,
+                startFrame: startFrame,
+                lineFrames: lineFrames,
+                pcmBuf: pcmBuf
             });
         }
 
-        // Nếu số lượng câu <= 32, trộn trực tiếp 1 lượt; nếu > 32, chia batch 32 rồi trộn tổng (đều dùng normalize=0 để giữ nguyên âm lượng)
-        const BATCH_SIZE = 32;
-        if (mixEntries.length <= BATCH_SIZE) {
-            await runFfmpegAudioMixBatch(mixEntries, outputWavPath, tempFilesTracker, `main_${runTimestamp}`);
-        } else {
-            const batchWavPaths = [];
-            for (let b = 0; b < mixEntries.length; b += BATCH_SIZE) {
-                const slice = mixEntries.slice(b, b + BATCH_SIZE);
-                const batchWav = path.join(workDir, `voice_batch_${b}_${runTimestamp}.wav`);
-                tempFilesTracker.push(batchWav);
-                await runFfmpegAudioMixBatch(slice, batchWav, tempFilesTracker, `b${b}_${runTimestamp}`);
-                batchWavPaths.push(batchWav);
-            }
+        // Bước 2: Tính tổng độ dài khung hình & tạo Buffer WAV chuẩn 44-byte RIFF/WAVE Header + PCM 16-bit 48kHz Stereo
+        let maxEndFrame = 0;
+        for (const item of pcmItems) {
+            const endFrame = item.startFrame + item.lineFrames;
+            if (endFrame > maxEndFrame) maxEndFrame = endFrame;
+        }
 
-            const finalEntries = batchWavPaths.map(p => ({ filePath: p, tempo: 1.0, delayMs: 0 }));
-            await runFfmpegAudioMixBatch(finalEntries, outputWavPath, tempFilesTracker, `final_${runTimestamp}`);
+        const totalFrames = maxEndFrame + TAIL_PADDING_FRAMES;
+        const dataSize = totalFrames * BYTES_PER_FRAME;
+        const wavBuffer = Buffer.alloc(44 + dataSize); // Điền sẵn 0 = khoảng lặng sạch
 
-            for (const bw of batchWavPaths) {
-                try { if (fs.existsSync(bw)) fs.unlinkSync(bw); } catch (e) {}
+        writeWavPcmHeader(wavBuffer, dataSize, SAMPLE_RATE, CHANNELS, BITS_PER_SAMPLE);
+
+        // Bước 3: Cộng dồn trực tiếp từng mẫu Int16LE vào đúng vị trí 44 + startFrame * 4 + offset và kẹp biên chống vỡ tiếng
+        for (const item of pcmItems) {
+            const baseByteOffset = 44 + item.startFrame * BYTES_PER_FRAME;
+            const validByteLen = item.lineFrames * BYTES_PER_FRAME;
+            const srcBuf = item.pcmBuf;
+
+            for (let offset = 0; offset < validByteLen; offset += 2) {
+                const targetPos = baseByteOffset + offset;
+                const mixed = wavBuffer.readInt16LE(targetPos) + srcBuf.readInt16LE(offset);
+                const clamped = mixed > 32767 ? 32767 : (mixed < -32768 ? -32768 : mixed);
+                wavBuffer.writeInt16LE(clamped, targetPos);
             }
         }
+
+        fs.writeFileSync(outputWavPath, wavBuffer);
 
         if (!fs.existsSync(outputWavPath) || fs.statSync(outputWavPath).size < 1024) {
             throw new Error("Không tạo được file WAV Voiceover hợp lệ.");
         }
 
-        // Dọn sạch ngay các file tạm tts_line_*.mp3 sau khi ghép thành công
+        // Bước 4: Xóa sạch toàn bộ file tạm tts_line_*.mp3 và tts_line_*.pcm ngay sau khi ghi WAV thành công
         for (const mp3Path of mp3Paths) {
             try {
                 if (mp3Path && fs.existsSync(mp3Path)) fs.unlinkSync(mp3Path);
             } catch (e) {}
         }
+        for (const pcmPath of tempPcmPaths) {
+            try {
+                if (pcmPath && fs.existsSync(pcmPath)) fs.unlinkSync(pcmPath);
+            } catch (e) {}
+        }
 
         const wavSize = fs.statSync(outputWavPath).size;
-        const wavDur = await getActualVideoDurationSec(outputWavPath);
-        addLog(`✅ Đã xuất file Voiceover WAV chuẩn dựng phim (PCM 16-bit, 48kHz, Stereo | ${formatBytes(wavSize)} | ${formatSecondsToMMSS(wavDur)} | Co nhẹ ${compressedCount} câu): ${outputWavPath}`, "success");
+        const wavDur = totalFrames / SAMPLE_RATE;
+        addLog(`✅ Đã xuất file Voiceover WAV chuẩn Premiere Pro (PCM 16-bit, 48kHz, Stereo | ${formatBytes(wavSize)} | ${formatSecondsToMMSS(wavDur)} | Co nhẹ ${compressedCount} câu): ${outputWavPath}`, "success");
 
         return outputWavPath;
     }
@@ -4835,17 +4902,31 @@ ${JSON.stringify(condensedScript)}`;
             );
 
             // ----------------------------------------------------
-            // CHẶNG 4: Bước 2 Biên tập mạch truyện Creative Inventions (Khoá cứng ID & Timestamp)
+            // CHẶNG 4: Bước 2 Biên tập mạch truyện Creative Inventions (Khoá cứng ID & Timestamp, 100% EN Voice/SRT + VI tham khảo)
             // ----------------------------------------------------
             const step1CueCount = parseSrtBlocksStrict(rawSrt).length;
             ProgressTracker.startStage('step2', `Đang chạy: Bước 2 - Biên tập mạch truyện (${step1CueCount} câu)...`);
-            const refinedSrt = await unifyAndRefineStoryline(
-                rawSrt, currentPersona, storyContextValue, selectedLanguage, apiKey, modelCandidates
+            const step2Result = await unifyAndRefineStoryline(
+                rawSrt, currentPersona, storyContextValue, 'English', apiKey, modelCandidates
             );
+            const refinedSrt = (typeof step2Result === 'string') ? step2Result : step2Result.srt;
+            const step2Segments = (step2Result && Array.isArray(step2Result.segments))
+                ? step2Result.segments
+                : parseSrtToCues(refinedSrt).map((c, idx) => {
+                    const startMs = Math.max(0, Math.round(c.startSec * 1000));
+                    const endMs = Math.max(startMs + 500, Math.round(c.endSec * 1000));
+                    return {
+                        id: idx + 1,
+                        startSec: startMs / 1000,
+                        endSec: endMs / 1000,
+                        timecode: `${msToTimeStr(startMs)} --> ${msToTimeStr(endMs)}`,
+                        text: c.text,
+                        viText: ''
+                    };
+                });
 
-            const step2Cues = parseSrtToCues(refinedSrt);
-            ProgressTracker.completeStage('step2', `Bước 2 (${step2Cues.length} câu)`);
-            addLog(`✅ Hoàn tất Bước 2: Đã biên tập mạch truyện liền mạch cho ${step2Cues.length} câu phụ đề (giữ nguyên 100% mốc thời gian gốc).`, "success");
+            ProgressTracker.completeStage('step2', `Bước 2 (${step2Segments.length} câu)`);
+            addLog(`✅ Hoàn tất Bước 2: Đã biên tập ${step2Segments.length} câu Tiếng Anh (kèm bản dịch Tiếng Việt tham khảo cho Tab Duyệt, giữ nguyên 100% mốc thời gian gốc).`, "success");
 
             // ----------------------------------------------------
             // CHẶNG 5: Bước 3 Tạo Chapters (Mốc chương)
@@ -4853,7 +4934,7 @@ ${JSON.stringify(condensedScript)}`;
             ProgressTracker.startStage('step3', 'Đang chạy: Bước 3 - Tạo Chapters (Mốc chương)...');
             addLog("📑 BƯỚC 3/3: Đang tạo danh sách Chapters (Mốc chương) từ kịch bản...", "step");
             const videoChapters = await generateVideoChapters(
-                refinedSrt, storyContextValue, selectedLanguage, apiKey, modelCandidates, effectiveTotalDuration
+                refinedSrt, storyContextValue, 'English', apiKey, modelCandidates, effectiveTotalDuration
             );
             renderChaptersTab(videoChapters, effectiveTimelineInsertStartSec);
             ProgressTracker.completeStage('step3', videoChapters.length > 0 ? `Chapters (${videoChapters.length})` : 'Chapters (0)');
@@ -4862,17 +4943,18 @@ ${JSON.stringify(condensedScript)}`;
             }
 
             // ----------------------------------------------------
-            // CHẶNG 6A: TẠM DỪNG & MỞ POPUP DUYỆT KỊCH BẢN (CHƯA LƯU SRT, CHƯA GỌI ELEVENLABS, CHƯA CHÈN TIMELINE)
+            // CHẶNG 6A: TẠM DỪNG & MỞ TAB DUYỆT KỊCH BẢN (CHƯA LƯU SRT, CHƯA GỌI ELEVENLABS, CHƯA CHÈN TIMELINE)
             // ----------------------------------------------------
-            const segmentsForReview = step2Cues.map((c, idx) => {
-                const startMs = Math.max(0, Math.round(c.startSec * 1000));
-                const endMs = Math.max(startMs + 500, Math.round(c.endSec * 1000));
+            const segmentsForReview = step2Segments.map((seg, idx) => {
+                const startMs = Math.max(0, Math.round((seg.startSec || 0) * 1000));
+                const endMs = Math.max(startMs + 500, Math.round((seg.endSec || (seg.startSec + 2.5)) * 1000));
                 return {
-                    id: idx + 1,
+                    id: seg.id || (idx + 1),
                     startSec: startMs / 1000,
                     endSec: endMs / 1000,
-                    timecode: `${msToTimeStr(startMs)} --> ${msToTimeStr(endMs)}`,
-                    text: c.text
+                    timecode: seg.timecode || `${msToTimeStr(startMs)} --> ${msToTimeStr(endMs)}`,
+                    text: seg.text,
+                    viText: seg.viText || ''
                 };
             });
 
