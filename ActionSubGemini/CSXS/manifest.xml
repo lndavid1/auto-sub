@@ -37,16 +37,16 @@
                     <Menu>Action Subtitle AI (Gemini)</Menu>
                     <Geometry>
                         <Size>
-                            <Width>360</Width>
-                            <Height>520</Height>
+                            <Width>720</Width>
+                            <Height>780</Height>
                         </Size>
                         <MinSize>
-                            <Width>300</Width>
-                            <Height>420</Height>
+                            <Width>480</Width>
+                            <Height>540</Height>
                         </MinSize>
                         <MaxSize>
-                            <Width>800</Width>
-                            <Height>1200</Height>
+                            <Width>1920</Width>
+                            <Height>1080</Height>
                         </MaxSize>
                     </Geometry>
                 </UI>
