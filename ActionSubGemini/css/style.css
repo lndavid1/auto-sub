@@ -1524,6 +1524,51 @@ textarea {
     border-color: #60a5fa;
 }
 
+/* Cramped Timing Warning Banner & Red Highlighted Cards */
+.review-timing-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    background: rgba(255, 82, 99, 0.16);
+    border: 1.5px solid rgba(255, 82, 99, 0.7);
+    border-radius: 7px;
+    padding: 8px 12px;
+    box-shadow: 0 2px 10px rgba(255, 82, 99, 0.18);
+}
+
+.review-timing-banner-text {
+    color: #ffb8bf;
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.4;
+    flex: 1;
+    min-width: 220px;
+}
+
+.btn-fix-cramped-timing {
+    background: linear-gradient(135deg, #e11d48, #be123c);
+    border: 1px solid rgba(255, 190, 200, 0.5);
+    color: #ffffff;
+    padding: 6px 13px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(225, 29, 72, 0.38);
+    transition: filter 0.15s ease, transform 0.1s ease;
+}
+
+.btn-fix-cramped-timing:hover {
+    filter: brightness(1.12);
+}
+
+.btn-fix-cramped-timing:active {
+    transform: translateY(1px);
+}
+
 .review-list-wrap {
     padding: 14px 16px;
     display: flex;
@@ -1547,10 +1592,34 @@ textarea {
     border-color: #4f5b70;
 }
 
+.review-item.timing-tight {
+    border: 1.5px solid #ff5263 !important;
+    background: rgba(255, 82, 99, 0.09);
+    box-shadow: 0 0 0 1px rgba(255, 82, 99, 0.25);
+}
+
 .review-item.excluded {
     opacity: 0.4;
     background: #1a1d24;
-    border-color: #2b303c;
+    border-color: #2b303c !important;
+    box-shadow: none;
+}
+
+.review-tight-badge {
+    display: none;
+    font-size: 11px;
+    font-weight: 800;
+    color: #ffb8bf;
+    background: rgba(255, 82, 99, 0.24);
+    border: 1px solid rgba(255, 82, 99, 0.65);
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-family: var(--mono-font);
+}
+
+.review-item.timing-tight:not(.excluded) .review-tight-badge {
+    display: inline-flex;
+    align-items: center;
 }
 
 .review-checkbox-wrap {
