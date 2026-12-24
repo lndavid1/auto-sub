@@ -4917,6 +4917,7 @@ ${JSON.stringify(condensedScript)}`;
             activeReviewSession = null;
             if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'none';
             if (reviewStickyFooter) reviewStickyFooter.style.display = 'none';
+            if (reviewTimingBanner) reviewTimingBanner.style.display = 'none';
             if (reviewSessionPill) {
                 reviewSessionPill.textContent = '⏹️ Đã hủy duyệt';
                 reviewSessionPill.classList.remove('approved');
@@ -4964,6 +4965,7 @@ ${JSON.stringify(condensedScript)}`;
         activeReviewSession = null;
         if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'none';
         if (reviewStickyFooter) reviewStickyFooter.style.display = 'none';
+        if (reviewTimingBanner) reviewTimingBanner.style.display = 'none';
         if (reviewSessionPill) {
             reviewSessionPill.textContent = `✅ Đã duyệt (${approvedSegments.length} câu)`;
             reviewSessionPill.classList.add('approved');
@@ -5142,9 +5144,9 @@ ${JSON.stringify(condensedScript)}`;
     function buildApprovedSrtFromSegments(approvedSegments) {
         const blocks = approvedSegments.map((seg, idx) => {
             const newIndex = idx + 1;
-            const startMs = Math.max(0, Math.round(seg.startSec * 1000));
-            const endMs = Math.max(startMs + 500, Math.round(seg.endSec * 1000));
-            const tc = seg.timecode || `${msToTimeStr(startMs)} --> ${msToTimeStr(endMs)}`;
+            const startMs = Math.max(0, Math.round((Number(seg.startSec) || 0) * 1000));
+            const endMs = Math.max(startMs + 400, Math.round((Number(seg.endSec) || 0) * 1000));
+            const tc = `${msToTimeStr(startMs)} --> ${msToTimeStr(endMs)}`;
             const cleanText = String(seg.text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
             return `${newIndex}\r\n${tc}\r\n${cleanText}`;
         });
@@ -5814,6 +5816,7 @@ ${JSON.stringify(condensedScript)}`;
             setReviewTabBadge('hidden');
             if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'none';
             if (reviewStickyFooter) reviewStickyFooter.style.display = 'none';
+            if (reviewTimingBanner) reviewTimingBanner.style.display = 'none';
 
             for (const resFile of uploadedFileResources) {
                 if (resFile && resFile.name) {
