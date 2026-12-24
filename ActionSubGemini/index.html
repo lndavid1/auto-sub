@@ -219,6 +219,15 @@
                                 <button type="button" class="btn-review-tool" id="btnReviewInvert">🔄 Đảo ngược</button>
                                 <button type="button" class="btn-review-tool btn-toggle-vi active" id="btnToggleReviewVi" aria-pressed="true" title="Ẩn/Hiện bản dịch tiếng Việt tham khảo">🇻🇳 Hiện dịch VI</button>
                             </div>
+                            <!-- Cramped Timing Warning Banner (Auto-detect < 2.5s or > 3.0 words/sec) -->
+                            <div class="review-timing-banner" id="reviewTimingBanner" style="display: none;">
+                                <div class="review-timing-banner-text" id="reviewTimingBannerText">
+                                    ⚠️ Phát hiện 0 câu có mốc thời gian quá sát (&lt; 2.5s) — dễ gây trôi/dính giọng!
+                                </div>
+                                <button type="button" class="btn-fix-cramped-timing" id="btnFixCrampedTiming" title="Tự động trải đều các cụm câu bị dồn vào khoảng trống thực tế phía sau">
+                                    🛠️ Tự giãn mốc giờ bị dính
+                                </button>
+                            </div>
                         </div>
 
                         <!-- Spacious Script Items List -->
