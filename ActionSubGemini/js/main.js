@@ -124,6 +124,8 @@ GUIDELINES:
     const btnReviewSelectAll = document.getElementById('btnReviewSelectAll');
     const btnReviewDeselectAll = document.getElementById('btnReviewDeselectAll');
     const btnReviewInvert = document.getElementById('btnReviewInvert');
+    const randomSelectCountInput = document.getElementById('randomSelectCount');
+    const btnReviewBalancedRandom = document.getElementById('btnReviewBalancedRandom');
     const btnToggleReviewVi = document.getElementById('btnToggleReviewVi');
     const reviewTimingBanner = document.getElementById('reviewTimingBanner');
     const reviewTimingBannerText = document.getElementById('reviewTimingBannerText');
@@ -1445,6 +1447,22 @@ GUIDELINES:
 
     if (btnReviewInvert) {
         btnReviewInvert.addEventListener('click', invertReviewSelection);
+    }
+
+    if (btnReviewBalancedRandom) {
+        btnReviewBalancedRandom.addEventListener('click', () => {
+            const targetVal = randomSelectCountInput ? randomSelectCountInput.value : 20;
+            selectBalancedRandomSegments(targetVal);
+        });
+    }
+
+    if (randomSelectCountInput) {
+        randomSelectCountInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                selectBalancedRandomSegments(randomSelectCountInput.value);
+            }
+        });
     }
 
     if (btnToggleReviewVi) {
@@ -4907,6 +4925,134 @@ ${JSON.stringify(condensedScript)}`;
         });
         showReviewModalAlert('');
         updateReviewStats();
+    }
+
+    function selectBalancedRandomSegments(targetCount) {
+        if (!activeReviewSession || !reviewListContainer) return;
+        const segments = activeReviewSession.items;
+        const N = Array.isArray(segments) ? segments.length : 0;
+        if (N === 0) return;
+
+        const countInputEl = randomSelectCountInput || document.getElementById('randomSelectCount');
+        const rawVal = (targetCount !== undefined && targetCount !== null && targetCount !== '')
+            ? targetCount
+            : (countInputEl ? countInputEl.value : '20');
+        const K = Math.max(2, parseInt(rawVal, 10) || 20);
+        if (countInputEl) {
+            const parsedDom = parseInt(countInputEl.value, 10);
+            if (isNaN(parsedDom) || parsedDom < 2) {
+                countInputEl.value = String(K);
+            }
+        }
+
+        const selected = new Set();
+
+        if (N <= K) {
+            for (let i = 0; i < N; i++) {
+                selected.add(i);
+            }
+        } else {
+            // BẮT BUỘC luôn giữ câu đầu tiên (index 0) và câu cuối cùng (index N - 1)
+            selected.add(0);
+            selected.add(N - 1);
+
+            const M = K - 2;
+
+            // Lượt 1: Chia đều theo trục thời gian cho các câu ở phần giữa (1 ... N - 2)
+            if (M > 0 && N > 2) {
+                const tStart = Number(segments[1].startSec) || 0;
+                const tEnd = Number(segments[N - 2].startSec) || 0;
+
+                if (tEnd > tStart) {
+                    const bucketSize = (tEnd - tStart) / M;
+                    for (let b = 0; b < M; b++) {
+                        const bStart = (b === 0) ? tStart : (tStart + b * bucketSize);
+                        const isLastBucket = (b === M - 1);
+                        const bEnd = isLastBucket ? tEnd : (tStart + (b + 1) * bucketSize);
+
+                        const candidates = [];
+                        for (let idx = 1; idx <= N - 2; idx++) {
+                            if (selected.has(idx)) continue;
+                            const t = Number(segments[idx].startSec) || 0;
+                            const inBucket = isLastBucket
+                                ? (t >= bStart && t <= bEnd)
+                                : (t >= bStart && t < bEnd);
+                            if (inBucket) {
+                                candidates.push(idx);
+                            }
+                        }
+
+                        if (candidates.length > 0) {
+                            const pick = candidates[Math.floor(Math.random() * candidates.length)];
+                            selected.add(pick);
+                        }
+                    }
+                }
+            }
+
+            // Lượt 2: Bù đủ chính xác K câu vào các khoảng trống thời gian lớn nhất
+            while (selected.size < K) {
+                const sorted = Array.from(selected).sort((a, b) => a - b);
+                let bestLeft = -1;
+                let bestRight = -1;
+                let bestGapTime = -Infinity;
+                let bestIndexSpan = -1;
+
+                for (let i = 0; i < sorted.length - 1; i++) {
+                    const leftIdx = sorted[i];
+                    const rightIdx = sorted[i + 1];
+                    const indexSpan = rightIdx - leftIdx;
+                    if (indexSpan <= 1) continue;
+
+                    const gapTime = (Number(segments[rightIdx].startSec) || 0) - (Number(segments[leftIdx].startSec) || 0);
+                    if (gapTime > bestGapTime || (gapTime === bestGapTime && indexSpan > bestIndexSpan)) {
+                        bestGapTime = gapTime;
+                        bestIndexSpan = indexSpan;
+                        bestLeft = leftIdx;
+                        bestRight = rightIdx;
+                    }
+                }
+
+                if (bestLeft === -1) break;
+
+                const gapCandidates = [];
+                for (let idx = bestLeft + 1; idx < bestRight; idx++) {
+                    if (!selected.has(idx)) {
+                        gapCandidates.push(idx);
+                    }
+                }
+                if (gapCandidates.length === 0) break;
+
+                // Ưu tiên khu vực giữa khoảng trống nếu có từ 3 ứng viên trở lên
+                let pickPool = gapCandidates;
+                if (gapCandidates.length >= 3) {
+                    const trim = Math.min(
+                        Math.floor((gapCandidates.length - 1) / 2),
+                        Math.max(1, Math.floor(gapCandidates.length * 0.25))
+                    );
+                    pickPool = gapCandidates.slice(trim, gapCandidates.length - trim);
+                }
+
+                const chosen = pickPool[Math.floor(Math.random() * pickPool.length)];
+                selected.add(chosen);
+            }
+        }
+
+        // Cập nhật đồng bộ dữ liệu, DOM, hiệu ứng làm mờ & bộ đếm
+        segments.forEach((item, idx) => {
+            const isChecked = selected.has(idx);
+            item.checked = isChecked;
+            const rowEl = reviewListContainer.querySelector(`.review-item[data-idx="${idx}"]`);
+            if (rowEl) {
+                rowEl.classList.toggle('excluded', !isChecked);
+                const cb = rowEl.querySelector('.review-checkbox');
+                if (cb) cb.checked = isChecked;
+            }
+        });
+
+        showReviewModalAlert('');
+        updateReviewStats();
+        addLog(`🎲 Đã chọn ngẫu nhiên ${selected.size}/${N} câu phân bổ đều toàn video (khóa câu #1 và #${N}).`, "info");
     }
 
     function finalizeReviewModal(action) {
