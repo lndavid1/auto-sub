@@ -217,6 +217,10 @@
                                 <button type="button" class="btn-review-tool" id="btnReviewSelectAll">☑️ Chọn tất cả</button>
                                 <button type="button" class="btn-review-tool" id="btnReviewDeselectAll">⬜ Bỏ chọn tất cả</button>
                                 <button type="button" class="btn-review-tool" id="btnReviewInvert">🔄 Đảo ngược</button>
+                                <div class="review-random-group">
+                                    <input type="number" id="randomSelectCount" class="review-random-input" min="2" max="100" value="20" title="Số lượng câu cần giữ lại (2–100, mặc định 20)" aria-label="Số câu chọn đều ngẫu nhiên">
+                                    <button type="button" class="btn-review-tool btn-review-random" id="btnReviewBalancedRandom" title="Giữ bắt buộc câu đầu &amp; câu cuối, chọn ngẫu nhiên các câu còn lại phân bổ đều theo thời gian toàn video">🎲 Chọn đều ngẫu nhiên</button>
+                                </div>
                                 <button type="button" class="btn-review-tool btn-toggle-vi active" id="btnToggleReviewVi" aria-pressed="true" title="Ẩn/Hiện bản dịch tiếng Việt tham khảo">🇻🇳 Hiện dịch VI</button>
                             </div>
                             <!-- Cramped Timing Warning Banner (Auto-detect < 2.5s or > 3.0 words/sec) -->
