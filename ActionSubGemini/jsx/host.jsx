@@ -298,8 +298,10 @@ function getSelectedClipInfo() {
                     sequenceName: activeSeq.name,
                     sequenceDurationSec: sequenceDurationSec,
                     sequenceDurationSeconds: sequenceDurationSec,
+                    sequenceEndSec: seqBounds.maxEndSec,
                     totalClips: collectedClips.length,
                     totalDurationSeconds: sequenceDurationSec,
+                    firstClipStartSec: firstClipStartSec,
                     firstClipStartSeconds: firstClipStartSec,
                     clips: collectedClips,
                     mediaPath: collectedClips[0].mediaPath,
@@ -354,8 +356,12 @@ function getSelectedClipInfo() {
                 success: true,
                 sourceType: "project_panel",
                 sequenceName: "",
+                sequenceDurationSec: 0,
+                sequenceDurationSeconds: 0,
+                sequenceEndSec: 0,
                 totalClips: projectPanelClips.length,
                 totalDurationSeconds: 0,
+                firstClipStartSec: 0,
                 firstClipStartSeconds: 0,
                 clips: projectPanelClips,
                 mediaPath: projectPanelClips[0].mediaPath,
@@ -373,6 +379,94 @@ function getSelectedClipInfo() {
         return JSON.stringify({
             success: false,
             error: "Lỗi ExtendScript getSelectedClipInfo: " + e.toString() + " (Line: " + e.line + ")"
+        });
+    }
+}
+
+/**
+ * Xuất Proxy trực tiếp toàn bộ Active Sequence từ 00:00:00 bằng Premiere Pro (exportAsMediaDirect).
+ * BẮT BUỘC dùng chế độ ENCODE_ENTIRE (workAreaType = 0), KHÔNG xuất theo Work Area hay In/Out.
+ * Trả về chính xác firstClipStartSec và sequenceDurationSec để đối chiếu 1:1 với Timeline.
+ */
+function exportSequenceProxyDirect(outputPath, presetPath) {
+    try {
+        if (!app.project || !app.project.activeSequence) {
+            return JSON.stringify({
+                success: false,
+                error: "Không tìm thấy Active Sequence trong Premiere Pro."
+            });
+        }
+
+        var activeSeq = app.project.activeSequence;
+        if (!activeSeq.exportAsMediaDirect) {
+            return JSON.stringify({
+                success: false,
+                error: "Phiên bản Premiere Pro hiện tại không hỗ trợ exportAsMediaDirect."
+            });
+        }
+
+        var presetFile = new File(presetPath);
+        if (!presetFile.exists) {
+            return JSON.stringify({
+                success: false,
+                error: "Không tìm thấy file Preset EPR: " + presetPath
+            });
+        }
+
+        var seqBounds = getSequenceRealBoundsSeconds(activeSeq);
+        var firstClipStartSec = seqBounds.foundClips ? seqBounds.minStartSec : 0;
+        var sequenceEndSec = (seqBounds.maxEndSec > 0) ? seqBounds.maxEndSec : seqBounds.durationSec;
+        var sequenceDurationSec = (seqBounds.foundClips && seqBounds.durationSec > 0)
+            ? seqBounds.durationSec
+            : sequenceEndSec;
+
+        // BẮT BUỘC xuất toàn bộ Sequence từ 00:00:00 (app.encoder.ENCODE_ENTIRE / workAreaType = 0)
+        // TUYỆT ĐỐI KHÔNG xuất theo In/Out (1) hay Work Area (2)
+        var workAreaType = 0;
+        if (app.encoder && typeof app.encoder.ENCODE_ENTIRE !== 'undefined') {
+            workAreaType = app.encoder.ENCODE_ENTIRE;
+        }
+        if (workAreaType !== 0) {
+            workAreaType = 0;
+        }
+
+        var exportResult = activeSeq.exportAsMediaDirect(outputPath, presetPath, workAreaType);
+
+        var outFile = new File(outputPath);
+        var resolvedOutputPath = outputPath;
+        if (!outFile.exists || outFile.length < 1024) {
+            var altFile = new File(outputPath + ".mp4");
+            if (altFile.exists && altFile.length >= 1024) {
+                outFile = altFile;
+                resolvedOutputPath = altFile.fsName;
+            }
+        }
+
+        if (!outFile.exists || outFile.length < 1024) {
+            return JSON.stringify({
+                success: false,
+                error: "Premiere exportAsMediaDirect không tạo ra file Proxy hợp lệ (" + String(exportResult) + ").",
+                firstClipStartSec: firstClipStartSec,
+                sequenceDurationSec: sequenceDurationSec,
+                sequenceEndSec: sequenceEndSec
+            });
+        }
+
+        return JSON.stringify({
+            success: true,
+            outputPath: resolvedOutputPath,
+            workAreaType: workAreaType,
+            firstClipStartSec: firstClipStartSec,
+            firstClipStartSeconds: firstClipStartSec,
+            sequenceDurationSec: sequenceDurationSec,
+            sequenceEndSec: sequenceEndSec,
+            renderedViaPremiereDirect: true,
+            exportResult: String(exportResult)
+        });
+    } catch (e) {
+        return JSON.stringify({
+            success: false,
+            error: "Lỗi ExtendScript exportSequenceProxyDirect: " + e.toString() + " (Line: " + e.line + ")"
         });
     }
 }
