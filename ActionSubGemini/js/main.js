@@ -25,6 +25,7 @@
     const child_process = isNodeAvailable ? require('child_process') : null;
     const os = isNodeAvailable ? require('os') : null;
     const urlModule = isNodeAvailable ? require('url') : null;
+    const crypto = isNodeAvailable ? require('crypto') : null;
 
     // Khởi tạo Adobe CSInterface
     const csInterface = new CSInterface();
@@ -116,11 +117,23 @@ GUIDELINES:
     const btnResetElevenVoice = document.getElementById('btnResetElevenVoice');
 
     // DOM Elements - Script Review Modal
+    const btnLoadLastSession = document.getElementById('btnLoadLastSession');
     const btnReopenReviewModal = document.getElementById('btnReopenReviewModal');
     const scriptReviewModal = document.getElementById('scriptReviewModal');
     const btnReviewMinimize = document.getElementById('btnReviewMinimize');
     const reviewSelectedCount = document.getElementById('reviewSelectedCount');
     const reviewCharCount = document.getElementById('reviewCharCount');
+    const reviewNewCharCount = document.getElementById('reviewNewCharCount');
+
+    // DOM Elements - Post-Audio Mastering & Auto-Ducking (Tab 3)
+    const enableVoiceMastering = document.getElementById('enableVoiceMastering');
+    const enableAutoDucking = document.getElementById('enableAutoDucking');
+    const duckControlsGrid = document.getElementById('duckControlsGrid');
+    const duckAmountDb = document.getElementById('duckAmountDb');
+    const duckAmountDbVal = document.getElementById('duckAmountDbVal');
+    const duckFadeSec = document.getElementById('duckFadeSec');
+    const btnReapplyAutoDucking = document.getElementById('btnReapplyAutoDucking');
+    const duckReapplyHint = document.getElementById('duckReapplyHint');
     const btnReviewSelectAll = document.getElementById('btnReviewSelectAll');
     const btnReviewDeselectAll = document.getElementById('btnReviewDeselectAll');
     const btnReviewInvert = document.getElementById('btnReviewInvert');
@@ -225,12 +238,318 @@ GUIDELINES:
     let elevenVoicesMap = new Map(); // voice_id -> { name, category, preview_url }
     let elevenModelsMap = new Map(); // model_id -> { model_id, name, description, priority }
     let currentPreviewAudio = null;
-    let activeReviewSession = null; // { items, resolve }
+    let currentLineAudio = null;
+    let currentPlayingLineBtn = null;
+    let activeReviewSession = null; // { items, resolve, isStandalone }
     let activeMainTab = 'run';
     let latestVideoChapters = [];
     let latestTimelineOffsetSec = 0;
     let latestSequenceDurationSec = 0;
     let showReviewViRef = true;
+    let currentSessionState = null; // Trạng thái phiên làm việc hiện tại để Autosave & Khôi phục
+    let sessionSaveDebounceTimer = null;
+
+    // ==========================================
+    // SESSION STORE (AUTOSAVE & SMART AUDIO HASH CACHE)
+    // ==========================================
+    const SessionStore = (() => {
+        const LAST_SESSION_KEY = 'actionsub_last_session_path';
+        const MAX_SESSION_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 ngày
+
+        function getRootDir() {
+            if (!isNodeAvailable || !os || !path) return '';
+            const rootDir = path.join(os.tmpdir(), 'actionsub_ai_sessions');
+            try {
+                if (!fs.existsSync(rootDir)) {
+                    fs.mkdirSync(rootDir, { recursive: true });
+                }
+            } catch (e) {}
+            return rootDir;
+        }
+
+        function sanitizeSessionKey(sequenceName) {
+            const cleaned = String(sequenceName || 'untitled_sequence')
+                .replace(/[^a-zA-Z0-9_]/g, '_')
+                .replace(/_+/g, '_')
+                .replace(/^_+|_+$/g, '')
+                .slice(0, 80);
+            return cleaned || 'untitled_sequence';
+        }
+
+        function getSessionDir(sessionKey) {
+            const rootDir = getRootDir();
+            if (!rootDir) return '';
+            const safeKey = sanitizeSessionKey(sessionKey);
+            const dir = path.join(rootDir, safeKey);
+            try {
+                if (!fs.existsSync(dir)) {
+                    fs.mkdirSync(dir, { recursive: true });
+                }
+            } catch (e) {}
+            return dir;
+        }
+
+        function getTtsCacheDir(sessionKey) {
+            const dir = getSessionDir(sessionKey);
+            if (!dir) return '';
+            const cacheDir = path.join(dir, 'tts_cache');
+            try {
+                if (!fs.existsSync(cacheDir)) {
+                    fs.mkdirSync(cacheDir, { recursive: true });
+                }
+            } catch (e) {}
+            return cacheDir;
+        }
+
+        function cleanupOldSessions() {
+            if (!isNodeAvailable || !fs || !path) return;
+            const rootDir = getRootDir();
+            if (!rootDir || !fs.existsSync(rootDir)) return;
+            const now = Date.now();
+            try {
+                const entries = fs.readdirSync(rootDir);
+                for (const name of entries) {
+                    const entryPath = path.join(rootDir, name);
+                    try {
+                        const stat = fs.statSync(entryPath);
+                        if (!stat.isDirectory()) continue;
+                        let refTime = stat.mtimeMs;
+                        const jsonPath = path.join(entryPath, 'session.json');
+                        if (fs.existsSync(jsonPath)) {
+                            const jStat = fs.statSync(jsonPath);
+                            refTime = Math.max(refTime, jStat.mtimeMs);
+                        }
+                        if (now - refTime > MAX_SESSION_AGE_MS) {
+                            fs.rmSync ? fs.rmSync(entryPath, { recursive: true, force: true }) : deleteDirRecursive(entryPath);
+                        }
+                    } catch (eOne) {}
+                }
+            } catch (e) {}
+        }
+
+        function deleteDirRecursive(dirPath) {
+            if (!fs.existsSync(dirPath)) return;
+            for (const f of fs.readdirSync(dirPath)) {
+                const full = path.join(dirPath, f);
+                if (fs.lstatSync(full).isDirectory()) {
+                    deleteDirRecursive(full);
+                } else {
+                    try { fs.unlinkSync(full); } catch (e) {}
+                }
+            }
+            try { fs.rmdirSync(dirPath); } catch (e) {}
+        }
+
+        function findLatestSessionFile() {
+            if (!isNodeAvailable || !fs || !path) return '';
+            try {
+                const savedPath = localStorage.getItem(LAST_SESSION_KEY) || '';
+                if (savedPath && fs.existsSync(savedPath)) {
+                    return savedPath;
+                }
+            } catch (e) {}
+
+            const rootDir = getRootDir();
+            if (!rootDir || !fs.existsSync(rootDir)) return '';
+            let newestPath = '';
+            let newestMtime = 0;
+            try {
+                const entries = fs.readdirSync(rootDir);
+                for (const name of entries) {
+                    const candidate = path.join(rootDir, name, 'session.json');
+                    if (fs.existsSync(candidate)) {
+                        const st = fs.statSync(candidate);
+                        if (st.mtimeMs > newestMtime) {
+                            newestMtime = st.mtimeMs;
+                            newestPath = candidate;
+                        }
+                    }
+                }
+            } catch (e) {}
+            return newestPath;
+        }
+
+        function readSessionSummary(sessionFilePath) {
+            if (!sessionFilePath || !fs || !fs.existsSync(sessionFilePath)) return null;
+            try {
+                const raw = fs.readFileSync(sessionFilePath, 'utf8');
+                const parsed = JSON.parse(raw);
+                if (!parsed || !Array.isArray(parsed.segments) || parsed.segments.length === 0) return null;
+                return parsed;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function saveCurrentSession() {
+            if (!isNodeAvailable || !fs || !path || !currentSessionState) return '';
+            try {
+                // Đồng bộ ngược trạng thái mới nhất từ Tab 2 (activeReviewSession) nếu đang mở
+                if (activeReviewSession && Array.isArray(activeReviewSession.items) && activeReviewSession.items.length > 0) {
+                    currentSessionState.segments = activeReviewSession.items.map(it => ({
+                        id: it.id,
+                        startSec: Number(it.startSec) || 0,
+                        endSec: Number(it.endSec) || 0,
+                        timecode: it.timecode || '',
+                        visualAction: it.visualAction || '',
+                        text: String(it.text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim(),
+                        viText: String(it.viText || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim(),
+                        checked: it.checked !== false,
+                        audioHash: it.audioHash || '',
+                        cachedMp3Path: it.cachedMp3Path || '',
+                        actualStartSec: (typeof it.actualStartSec === 'number' && !isNaN(it.actualStartSec)) ? it.actualStartSec : null,
+                        actualEndSec: (typeof it.actualEndSec === 'number' && !isNaN(it.actualEndSec)) ? it.actualEndSec : null,
+                        actualDur: (typeof it.actualDur === 'number' && !isNaN(it.actualDur)) ? it.actualDur : null
+                    }));
+                }
+
+                const sessionKey = currentSessionState.sessionKey || sanitizeSessionKey(currentSessionState.sequenceName || currentSessionState.baseName);
+                currentSessionState.sessionKey = sessionKey;
+                const sessionDir = getSessionDir(sessionKey);
+                if (!sessionDir) return '';
+
+                currentSessionState.savedAt = new Date().toISOString();
+                const sessionFilePath = path.join(sessionDir, 'session.json');
+                fs.writeFileSync(sessionFilePath, JSON.stringify(currentSessionState, null, 2), 'utf8');
+
+                try {
+                    localStorage.setItem(LAST_SESSION_KEY, sessionFilePath);
+                } catch (eLS) {}
+
+                refreshLoadSessionButtonUI();
+                return sessionFilePath;
+            } catch (e) {
+                console.warn('SessionStore.saveCurrentSession error:', e);
+                return '';
+            }
+        }
+
+        function scheduleDebouncedSave() {
+            if (sessionSaveDebounceTimer) {
+                clearTimeout(sessionSaveDebounceTimer);
+            }
+            sessionSaveDebounceTimer = setTimeout(() => {
+                sessionSaveDebounceTimer = null;
+                saveCurrentSession();
+            }, 500);
+        }
+
+        return {
+            getRootDir,
+            sanitizeSessionKey,
+            getSessionDir,
+            getTtsCacheDir,
+            cleanupOldSessions,
+            findLatestSessionFile,
+            readSessionSummary,
+            saveCurrentSession,
+            scheduleDebouncedSave
+        };
+    })();
+
+    function computeLineAudioHash(text, voiceId, modelId, voiceSettings) {
+        const cleanText = String(text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
+        const vs = voiceSettings || getElevenVoiceSettings();
+        const payload = JSON.stringify({
+            text: cleanText,
+            voiceId: String(voiceId || ''),
+            modelId: String(modelId || 'eleven_v4'),
+            stability: Number(vs.stability !== undefined ? vs.stability : DEFAULT_ELEVEN_VOICE_SETTINGS.stability).toFixed(2),
+            similarity_boost: Number(vs.similarity_boost !== undefined ? vs.similarity_boost : DEFAULT_ELEVEN_VOICE_SETTINGS.similarity_boost).toFixed(2),
+            style: Number(vs.style !== undefined ? vs.style : DEFAULT_ELEVEN_VOICE_SETTINGS.style).toFixed(2),
+            speed: Number(vs.speed !== undefined ? vs.speed : DEFAULT_ELEVEN_VOICE_SETTINGS.speed).toFixed(2),
+            use_speaker_boost: Boolean(vs.use_speaker_boost)
+        });
+        if (crypto) {
+            return crypto.createHash('md5').update(payload, 'utf8').digest('hex');
+        }
+        let h = 0;
+        for (let i = 0; i < payload.length; i++) {
+            h = ((h << 5) - h + payload.charCodeAt(i)) | 0;
+        }
+        return String(h >>> 0);
+    }
+
+    function getCurrentVoiceConfigForHash() {
+        return {
+            voiceId: elevenVoiceIdSelect ? elevenVoiceIdSelect.value : '',
+            modelId: (elevenModelIdSelect && elevenModelIdSelect.value) ? elevenModelIdSelect.value : 'eleven_v4',
+            voiceSettings: getElevenVoiceSettings()
+        };
+    }
+
+    function getLineCacheState(item) {
+        const hasFile = Boolean(item && item.cachedMp3Path && fs && fs.existsSync(item.cachedMp3Path) && fs.statSync(item.cachedMp3Path).size >= 256);
+        if (!hasFile) {
+            return { hasFile: false, isMatch: false, status: 'none', currentHash: '' };
+        }
+        const cfg = getCurrentVoiceConfigForHash();
+        const currentHash = computeLineAudioHash(item.text, cfg.voiceId, cfg.modelId, cfg.voiceSettings);
+        const isMatch = Boolean(item.audioHash && item.audioHash === currentHash);
+        return {
+            hasFile: true,
+            isMatch: isMatch,
+            status: isMatch ? 'cached' : 'stale',
+            currentHash: currentHash
+        };
+    }
+
+    function formatSavedAtLabel(isoStr) {
+        if (!isoStr) return '';
+        try {
+            const d = new Date(isoStr);
+            if (isNaN(d.getTime())) return '';
+            const hh = String(d.getHours()).padStart(2, '0');
+            const mm = String(d.getMinutes()).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            const mo = String(d.getMonth() + 1).padStart(2, '0');
+            return `${hh}:${mm} ${dd}/${mo}`;
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function refreshLoadSessionButtonUI() {
+        if (!btnLoadLastSession) return;
+        const latestFile = SessionStore.findLatestSessionFile();
+        const summary = latestFile ? SessionStore.readSessionSummary(latestFile) : null;
+        if (!summary) {
+            btnLoadLastSession.disabled = true;
+            btnLoadLastSession.title = 'Chưa có phiên nào được lưu';
+            return;
+        }
+        btnLoadLastSession.disabled = false;
+        const seqName = summary.sequenceName || summary.baseName || 'Sequence';
+        const savedLabel = formatSavedAtLabel(summary.savedAt);
+        const cachedCount = (summary.segments || []).filter(s => s && s.cachedMp3Path && fs && fs.existsSync(s.cachedMp3Path)).length;
+        btnLoadLastSession.title = `Khôi phục phiên "${seqName}"${savedLabel ? ` (Lưu lúc ${savedLabel})` : ''} — ${summary.segments.length} câu, ${cachedCount} Voice cache`;
+    }
+
+    function updatePostAudioSettingsUI() {
+        if (duckAmountDb && duckAmountDbVal) {
+            duckAmountDbVal.textContent = `${Number(duckAmountDb.value)} dB`;
+        }
+        if (duckControlsGrid && enableAutoDucking) {
+            duckControlsGrid.classList.toggle('duck-disabled', !enableAutoDucking.checked);
+        }
+    }
+
+    function getPostAudioSettings() {
+        const masterOn = enableVoiceMastering ? Boolean(enableVoiceMastering.checked) : true;
+        const duckOn = enableAutoDucking ? Boolean(enableAutoDucking.checked) : true;
+        let dDb = duckAmountDb ? Number(duckAmountDb.value) : -14;
+        if (isNaN(dDb)) dDb = -14;
+        dDb = Math.max(-24, Math.min(-4, dDb));
+        let fSec = duckFadeSec ? Number(duckFadeSec.value) : 0.30;
+        if (isNaN(fSec) || fSec < 0.05) fSec = 0.30;
+        fSec = Math.min(2.0, fSec);
+        return {
+            enableMastering: masterOn,
+            enableDucking: duckOn,
+            duckDb: dDb,
+            fadeSec: fSec
+        };
+    }
 
     // ==========================================
     // INITIALIZATION & SETTINGS STORAGE
@@ -389,7 +708,30 @@ GUIDELINES:
             updateElevenEnabledUI();
             updateElevenModelDescUI();
             updateStyleControlsVisibility();
+
+            // Khôi phục cấu hình Mastering & Auto-Ducking
+            const savedMastering = localStorage.getItem('actionsub_voice_mastering');
+            if (enableVoiceMastering) {
+                enableVoiceMastering.checked = savedMastering !== null ? (savedMastering === 'true') : true;
+            }
+            const savedDucking = localStorage.getItem('actionsub_auto_ducking');
+            if (enableAutoDucking) {
+                enableAutoDucking.checked = savedDucking !== null ? (savedDucking === 'true') : true;
+            }
+            const savedDuckDb = localStorage.getItem('actionsub_duck_db');
+            if (duckAmountDb && savedDuckDb !== null) {
+                duckAmountDb.value = savedDuckDb;
+            }
+            const savedDuckFade = localStorage.getItem('actionsub_duck_fade');
+            if (duckFadeSec && savedDuckFade !== null) {
+                duckFadeSec.value = savedDuckFade;
+            }
+            updatePostAudioSettingsUI();
             syncQuickOverviewBar();
+
+            // Dọn phiên cũ hơn 7 ngày & cập nhật nút Khôi phục phiên gần nhất
+            SessionStore.cleanupOldSessions();
+            refreshLoadSessionButtonUI();
 
             const savedShowVi = localStorage.getItem('actionsub_show_review_vi');
             showReviewViRef = savedShowVi !== null ? (savedShowVi === 'true') : true;
@@ -450,7 +792,18 @@ GUIDELINES:
             if (elevenStyle) localStorage.setItem('actionsub_eleven_style', elevenStyle.value);
             if (elevenSpeed) localStorage.setItem('actionsub_eleven_speed', elevenSpeed.value);
             if (elevenSpeakerBoost) localStorage.setItem('actionsub_eleven_speaker_boost', String(elevenSpeakerBoost.checked));
+
+            // Save Mastering & Auto-Ducking settings
+            if (enableVoiceMastering) localStorage.setItem('actionsub_voice_mastering', String(enableVoiceMastering.checked));
+            if (enableAutoDucking) localStorage.setItem('actionsub_auto_ducking', String(enableAutoDucking.checked));
+            if (duckAmountDb) localStorage.setItem('actionsub_duck_db', duckAmountDb.value);
+            if (duckFadeSec) localStorage.setItem('actionsub_duck_fade', duckFadeSec.value);
+
             syncQuickOverviewBar();
+            if (activeReviewSession) {
+                refreshAllReviewCardCacheBadges();
+                updateReviewStats();
+            }
         } catch (e) {
             console.error("Save settings error:", e);
         }
@@ -1329,6 +1682,39 @@ GUIDELINES:
             updateElevenSliderReadouts();
             saveSettings();
             addLog("↺ Đã khôi phục thông số giọng ElevenLabs về chuẩn giọng kể chuyện trầm ấm (0.50 / 0.75 / 0.15 / 1.00x).", "info");
+        });
+    }
+
+    // Post-Audio Mastering & Auto-Ducking Event Listeners
+    if (enableVoiceMastering) {
+        enableVoiceMastering.addEventListener('change', saveSettings);
+    }
+    if (enableAutoDucking) {
+        enableAutoDucking.addEventListener('change', () => {
+            updatePostAudioSettingsUI();
+            saveSettings();
+        });
+    }
+    if (duckAmountDb) {
+        duckAmountDb.addEventListener('input', () => {
+            updatePostAudioSettingsUI();
+            saveSettings();
+        });
+        duckAmountDb.addEventListener('change', saveSettings);
+    }
+    if (duckFadeSec) {
+        duckFadeSec.addEventListener('change', saveSettings);
+    }
+    if (btnReapplyAutoDucking) {
+        btnReapplyAutoDucking.addEventListener('click', () => {
+            reapplyAutoDuckingStandalone();
+        });
+    }
+
+    // Nạp phiên gần nhất (Tab 1)
+    if (btnLoadLastSession) {
+        btnLoadLastSession.addEventListener('click', () => {
+            loadLastSavedSessionToReview();
         });
     }
 
