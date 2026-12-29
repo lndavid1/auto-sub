@@ -3252,68 +3252,22 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
     }
 
     /**
-     * Nén nhẹ CHỈ phần khoảng lặng & thời lượng dư thừa (giữ nguyên 100% sàn thời lượng tối thiểu của từng câu)
-     * để đưa tập câu vừa khít trong ceilingSec mà TUYỆT ĐỐI KHÔNG bao giờ nén câu xuống dưới sàn tối thiểu.
-     */
-    function fitItemsWithinCeilingPreservingMin(items, ceilingSec) {
-        if (!Array.isArray(items) || items.length === 0 || !ceilingSec || ceilingSec <= 0) return false;
-        const lastEnd = items[items.length - 1].endSec;
-        if (lastEnd <= ceilingSec) return false;
-
-        const minDurs = items.map(it => getMinCueDurationSec(it.text));
-        const totalMinRequired = minDurs.reduce((acc, d) => acc + d, 0);
-
-        if (totalMinRequired <= ceilingSec) {
-            const totalExcess = Math.max(0.001, lastEnd - totalMinRequired);
-            const targetExcess = Math.max(0, ceilingSec - totalMinRequired);
-            const excessRatio = Math.min(1, Math.max(0, targetExcess / totalExcess));
-
-            let cursor = 0;
-            for (let k = 0; k < items.length; k++) {
-                const origGap = (k === 0)
-                    ? Math.max(0, items[0].startSec)
-                    : Math.max(0, items[k].startSec - items[k - 1].endSec);
-                const origDur = Math.max(minDurs[k], items[k].endSec - items[k].startSec);
-                const origDurExcess = Math.max(0, origDur - minDurs[k]);
-
-                const newStart = cursor + origGap * excessRatio;
-                const newDur = minDurs[k] + origDurExcess * excessRatio;
-                items[k].startSec = newStart;
-                items[k].endSec = newStart + newDur;
-                cursor = items[k].endSec;
-            }
-            return true;
-        }
-
-        // Nếu tổng sàn tối thiểu của các câu thực sự vượt quá ceilingSec:
-        // tuyệt đối không nghiền nát về 0.6s — chỉ loại bỏ khoảng trống dư thừa và giữ nguyên sàn tối thiểu >= 2.5s.
-        let cursor = 0;
-        for (let k = 0; k < items.length; k++) {
-            items[k].startSec = cursor;
-            items[k].endSec = cursor + minDurs[k];
-            cursor = items[k].endSec;
-        }
-        return true;
-    }
-
-    /**
-     * Chuẩn hoá & Nội suy Timestamp (Sanitize & Interpolate Timestamps):
-     * - Nâng sàn thời lượng tối thiểu tuyệt đối >= 2.5s (câu > 6 từ tối thiểu Math.max(2.5, wordCount / 2.6) giây).
-     * - Không bao giờ nén câu thoại xuống 0.6s hay dùng Auto-Rescale mù quáng theo outlier.
-     * - Đảm bảo 100% dãy timestamp tăng dần tuyệt đối (start[i] >= end[i-1], end[i] >= start[i] + minDur).
+     * Bảo vệ mốc gốc (Strict Anchor Preservation):
+     * - Giữ nguyên 100% startSec thật do Bước 1 đọc từ đồng hồ vàng cho từng câu.
+     * - KHÔNG co giãn ratio, KHÔNG trải đều hàng loạt, KHÔNG đẩy dây chuyền các câu đúng phía sau.
+     * - Chỉ kẹp riêng câu ngoại lai vượt maxTotalDurationSec về maxTotalDurationSec - 0.2 và cắt ngắn endSec của câu trước nếu chạm vào startSec câu sau.
      */
     function sanitizeAndInterpolateTimestamps(segments, maxTotalDurationSec = 0) {
         if (!Array.isArray(segments) || segments.length === 0) return [];
 
         const tcRegex = /(\d{1,3}:\d{2}(?::\d{2})?(?:[,.]\d{1,3})?)\s*-->\s*(\d{1,3}:\d{2}(?::\d{2})?(?:[,.]\d{1,3})?)/;
-        const MIN_CUE_SEC = 2.5;
-        const DEFAULT_CUE_SEC = 3.5;
-        let repairedCount = 0;
+        const DEFAULT_CUE_SEC = 3.0;
+        let clampedOutliers = 0;
 
-        // Bước 1: Parse startSec / endSec cho từng segment & áp sàn thời lượng tối thiểu >= 2.5s (hoặc wc/2.6)
+        // Bước 1: Parse giữ nguyên startSec/endSec gốc & lưu lại visualAction từ Bước 1
         const items = segments.map((seg, idx) => {
             const cleanText = (seg.text || '').replace(/\r?\n/g, ' ').trim();
-            const minDur = getMinCueDurationSec(cleanText);
+            const visualAction = (seg.visualAction || cleanText).replace(/\r?\n/g, ' ').trim();
             let startSec = (typeof seg.startSec === 'number' && !isNaN(seg.startSec)) ? seg.startSec : null;
             let endSec = (typeof seg.endSec === 'number' && !isNaN(seg.endSec)) ? seg.endSec : null;
 
@@ -3324,17 +3278,16 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
                     const sTok = parseFlexibleTimestampToken(m[1]);
                     const eTok = parseFlexibleTimestampToken(m[2]);
                     startSec = sTok ? sTok.hmsSec : (idx * DEFAULT_CUE_SEC);
-                    endSec = eTok ? eTok.hmsSec : (startSec + Math.max(DEFAULT_CUE_SEC, minDur));
+                    endSec = eTok ? eTok.hmsSec : (startSec + DEFAULT_CUE_SEC);
                 } else {
-                    startSec = idx * Math.max(DEFAULT_CUE_SEC, minDur);
-                    endSec = startSec + Math.max(DEFAULT_CUE_SEC, minDur);
+                    startSec = idx * DEFAULT_CUE_SEC;
+                    endSec = startSec + DEFAULT_CUE_SEC;
                 }
             }
 
             startSec = Math.max(0, startSec);
-            if (endSec < startSec + minDur) {
-                endSec = startSec + minDur;
-                repairedCount++;
+            if (endSec <= startSec + 0.2) {
+                endSec = startSec + DEFAULT_CUE_SEC;
             }
 
             return {
@@ -3342,122 +3295,54 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
                 id: idx + 1,
                 startSec: startSec,
                 endSec: endSec,
-                text: cleanText
+                text: cleanText,
+                visualAction: visualAction
             };
         });
 
-        // Bước 2: Phát hiện & nội suy các cụm câu bị trùng startSec hoặc nhảy ngược thời gian
-        let i = 1;
-        while (i < items.length) {
-            const prev = items[i - 1];
-            const curr = items[i];
-
-            if (curr.startSec <= prev.startSec + 0.05) {
-                const runStart = i;
-                const prevMinDur = getMinCueDurationSec(prev.text);
-                const anchorStartSec = prev.startSec;
-                const anchorEndSec = Math.max(prev.endSec, prev.startSec + prevMinDur);
-                prev.endSec = anchorEndSec;
-
-                // Tìm câu hợp lệ tiếp theo sau cụm bị lỗi
-                let nextValidIdx = -1;
-                for (let k = runStart + 1; k < items.length; k++) {
-                    if (items[k].startSec > anchorEndSec + 0.25 && items[k].startSec > anchorStartSec + MIN_CUE_SEC) {
-                        nextValidIdx = k;
-                        break;
-                    }
-                }
-
-                const runEnd = (nextValidIdx === -1) ? (items.length - 1) : (nextValidIdx - 1);
-                const badCount = runEnd - runStart + 1;
-                repairedCount += badCount;
-
-                const badMinDurs = [];
-                let badRequiredSum = 0;
-                for (let j = 0; j < badCount; j++) {
-                    const md = getMinCueDurationSec(items[runStart + j].text);
-                    badMinDurs.push(md);
-                    badRequiredSum += md;
-                }
-
-                if (nextValidIdx !== -1) {
-                    const windowStart = anchorEndSec;
-                    const windowEnd = items[nextValidIdx].startSec;
-                    const availableSpan = windowEnd - windowStart;
-
-                    if (availableSpan >= badRequiredSum) {
-                        let cursor = windowStart;
-                        for (let j = 0; j < badCount; j++) {
-                            const slot = (badMinDurs[j] / badRequiredSum) * availableSpan;
-                            items[runStart + j].startSec = cursor;
-                            items[runStart + j].endSec = Math.max(cursor + badMinDurs[j], cursor + slot - 0.1);
-                            cursor += slot;
-                        }
-                    } else {
-                        // Khoảng trống hẹp hơn tổng sàn tối thiểu -> giữ đúng sàn tối thiểu >= 2.5s (tuyệt đối không nén về 0.6s)
-                        let cursor = windowStart;
-                        for (let j = 0; j < badCount; j++) {
-                            items[runStart + j].startSec = cursor;
-                            items[runStart + j].endSec = cursor + badMinDurs[j];
-                            cursor = items[runStart + j].endSec;
-                        }
-                    }
-                } else {
-                    const ceilingEnd = (maxTotalDurationSec > 0 && maxTotalDurationSec > anchorEndSec + badRequiredSum)
-                        ? maxTotalDurationSec
-                        : (anchorEndSec + badRequiredSum);
-                    const span = Math.max(badRequiredSum, ceilingEnd - anchorEndSec);
-                    let cursor = anchorEndSec;
-                    for (let j = 0; j < badCount; j++) {
-                        const slot = (badMinDurs[j] / badRequiredSum) * span;
-                        items[runStart + j].startSec = cursor;
-                        items[runStart + j].endSec = Math.max(cursor + badMinDurs[j], cursor + slot - 0.1);
-                        cursor += slot;
-                    }
-                }
-
-                i = runEnd + 1;
-            } else {
-                i++;
-            }
-        }
-
-        // Bước 3: Khóa chặt tính tăng dần tuyệt đối & sàn thời lượng tối thiểu >= 2.5s (hoặc wc/2.6)
+        // Bước 2: Bảo vệ mốc gốc (Strict Anchor Preservation) — chỉ sửa cục bộ nếu 1 câu bị nhảy ngược hoặc vượt trần
         for (let k = 0; k < items.length; k++) {
             const cur = items[k];
-            const curMinDur = getMinCueDurationSec(cur.text);
+
+            if (maxTotalDurationSec > 0) {
+                const safeCeilingStart = Math.max(0, maxTotalDurationSec - 0.2);
+                if (cur.startSec > safeCeilingStart) {
+                    cur.startSec = safeCeilingStart;
+                    cur.endSec = maxTotalDurationSec;
+                    clampedOutliers++;
+                } else if (cur.endSec > maxTotalDurationSec) {
+                    cur.endSec = maxTotalDurationSec;
+                }
+            }
 
             if (k > 0) {
                 const prev = items[k - 1];
-                const prevMinDur = getMinCueDurationSec(prev.text);
-                if (prev.endSec < prev.startSec + prevMinDur) {
-                    prev.endSec = prev.startSec + prevMinDur;
-                }
-                if (cur.startSec < prev.endSec) {
-                    if (cur.startSec >= prev.startSec + prevMinDur) {
-                        prev.endSec = cur.startSec;
-                    } else {
-                        cur.startSec = prev.endSec;
-                        repairedCount++;
+                if (cur.startSec <= prev.startSec) {
+                    // Chỉ nhích nhẹ riêng câu bị trùng/nhảy ngược mà không đẩy dây chuyền câu khác
+                    cur.startSec = prev.startSec + 0.5;
+                    if (maxTotalDurationSec > 0 && cur.startSec > maxTotalDurationSec - 0.2) {
+                        cur.startSec = Math.max(0, maxTotalDurationSec - 0.2);
                     }
                 }
+                if (prev.endSec > cur.startSec) {
+                    // Cắt gọn đuôi câu trước để KHÔNG BAO GIỜ xê dịch startSec gốc của câu sau
+                    prev.endSec = Math.max(prev.startSec + 0.2, cur.startSec - 0.05);
+                }
             }
 
-            if (cur.endSec < cur.startSec + curMinDur) {
-                cur.endSec = cur.startSec + curMinDur;
-                repairedCount++;
+            if (cur.endSec <= cur.startSec + 0.2) {
+                cur.endSec = (maxTotalDurationSec > 0)
+                    ? Math.min(maxTotalDurationSec, cur.startSec + 1.5)
+                    : (cur.startSec + 1.5);
+                if (cur.endSec <= cur.startSec) {
+                    cur.endSec = cur.startSec + 0.2;
+                }
             }
-        }
-
-        // Bước 4: Đưa vào khung maxTotalDurationSec bằng cách chỉ co khoảng trống/phần dư (KHÔNG bao giờ nén dưới sàn >= 2.5s)
-        if (maxTotalDurationSec > 0 && items.length > 0 && items[items.length - 1].endSec > maxTotalDurationSec) {
-            fitItemsWithinCeilingPreservingMin(items, maxTotalDurationSec);
         }
 
         const finalized = items.map((it, idx) => {
-            const minDurMs = Math.round(getMinCueDurationSec(it.text) * 1000);
             const startMs = Math.max(0, Math.round(it.startSec * 1000));
-            const endMs = Math.max(startMs + minDurMs, Math.round(it.endSec * 1000));
+            const endMs = Math.max(startMs + 200, Math.round(it.endSec * 1000));
             const tc = `${msToTimeStr(startMs)} --> ${msToTimeStr(endMs)}`;
             return {
                 id: idx + 1,
@@ -3465,12 +3350,13 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
                 endSec: endMs / 1000,
                 time: tc,
                 timecode: tc,
-                text: it.text
+                text: it.text,
+                visualAction: it.visualAction
             };
         });
 
-        if (repairedCount > 0) {
-            addLog(`🛠️ Đã tự động chuẩn hoá & bảo vệ sàn thời lượng (>= 2.5s) cho ${repairedCount} mốc timestamp (đảm bảo tăng dần tuyệt đối).`, "warning");
+        if (clampedOutliers > 0) {
+            addLog(`🛡️ Đã kẹp cục bộ ${clampedOutliers} mốc ngoại lai vượt trần Sequence (giữ nguyên 100% startSec gốc của các câu đúng).`, "warning");
         }
 
         return finalized;
@@ -3542,12 +3428,14 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
             throw new Error("Không tìm thấy câu phụ đề hợp lệ nào từ Bước 1 để biên tập.");
         }
 
-        // Chuẩn hoá & nội suy toàn bộ timestamp (sửa triệt để lỗi trùng/nhảy ngược mốc thời gian & không vượt sequenceDurationSec)
+        // Chuẩn hoá nhẹ với Strict Anchor Preservation (giữ nguyên 100% startSec gốc từ Bước 1)
         const sourceItems = sanitizeAndInterpolateTimestamps(originalCues, maxTotalDurationSec);
 
-        // Chỉ gửi { id, text } lên AI để biên tập phần câu chữ
+        // Giữ kèm trường mô tả hành động gốc từ Bước 1 (visual_action) & mốc giờ cho từng id để khóa neo Hình - Tiếng 1-1
         const payloadForAI = sourceItems.map(item => ({
             id: item.id,
+            time: formatSecondsToMMSS(item.startSec),
+            visual_action: item.visualAction,
             text: item.text
         }));
 
@@ -3613,9 +3501,14 @@ Core Mindset — Confident Master Craftsman (ZERO Self-Doubt):
 - Write like the genuine spoken words of a real 65+ American craftsman chatting casually with an old friend in his garage—plain, grounded, unscripted, never like a textbook manual, infomercial host, or hyper YouTuber.
 - You MUST obey the Strict Anti-Cliché, Anti-Clickbait & Greeting Blacklist (NEVER saying "neighbor", "Well, hello there neighbor", "Morning, neighbor", "Smash that like button", "Destroy the subscribe button", "Don't forget to like, comment, and subscribe", "Hit the notification bell", or "Let's get into it"), eliminate 90-second chunk seams, bridge phases naturally, and keep 100% of the original JSON item count and "id" numbers locked.
 
-MANDATORY MECHANISM 1 — SLOT REPLACEMENT RULE (Cap Technical Instruction at MAX 40%):
-- Scan every Step 1 cue. Whenever a cue describes an obvious physical action the viewer can already clearly see on screen (putting on gloves, wiping with a rag, flipping the workpiece, tightening a second bolt/screw, setting an item on the bench, waiting for a solution to soak, blowing off dust, clamping, etc.), DO NOT describe or narrate that action at all.
-- COMPLETELY REPLACE the text of those secondary visual time-slots with:
+MANDATORY MECHANISM 0 — STRICT VISUAL ANCHOR LOCK (1-TO-1 PICTURE-TO-VOICE LOCK BY ID — HIGHEST PRIORITY):
+- Every input item carries a "visual_action" field describing what is physically shown on screen at that exact "id" and "time".
+- Whenever an "id" introduces a distinct object, ingredient, tool, or key physical operation in "visual_action" (e.g., slicing a lemon, sprinkling baking soda, installing a nut, turning on a grinder, testing a cut, applying glue...), the spoken line for THAT EXACT "id" MUST talk about that exact object or action.
+- ABSOLUTELY FORBIDDEN: NEVER delay, shift, or push the content of an "id" down to "id + 1" or "id + 2" to make room for small talk or an engagement question!
+- Banter, stories, viewer questions, and Like/Subscribe invitations may ONLY be placed in "id"s whose "visual_action" is a repetitive continuation, routine/secondary motion, or waiting scene (wiping hands, tightening the next bolt, waiting for a soak, setting a part down...) — NEVER overwrite or push back an "id" that has a new visual action!
+
+MANDATORY MECHANISM 1 — SLOT REPLACEMENT RULE (ONLY on Secondary/Repetitive Visual Slots):
+- Scan every Step 1 cue's "visual_action". ONLY when an "id" shows an obvious routine/repetitive/waiting scene (putting on gloves, wiping with a rag, flipping the workpiece, tightening a second bolt/screw, setting an item on the bench, waiting for a solution to soak, blowing off dust, clamping, etc.) — and NOT a new object or distinct step — replace that secondary slot with:
   1. Everyday, relatable small talk for a 65+ American man (tidying up the garage, the wife complaining about grease on his hands, weekend weather and getting out in the yard, how old steel tools used to last forever compared to today's plastic junk, the quiet satisfaction of fixing something with your own two hands...).
   2. Relatable viewer questions and warm Like / Comment / Subscribe invitations from the Engagement Blueprint below.
 - Keep technical/instructional narration at AT MOST 40% of the whole video (60%+ MUST be warm banter, shop reflections, curiosity, and viewer engagement) while keeping 100% of the original cue count and IDs locked.
@@ -3665,14 +3558,17 @@ Ngôn ngữ đầu ra bắt buộc cho trường "text": ${targetLangNote}.
 - CẤM LẠM DỤNG DẤU GẠCH NGANG DÀI ("—"): Cả bài chỉ được dùng tối đa 3 đến 4 lần dấu "—". Hãy thay bằng dấu chấm (.), dấu phẩy (,) và ngắt thành các câu ngắn tự nhiên.
 
 ===================================================================
-3. CƠ CHẾ "CHIẾM DỤNG CẢNH PHỤ" (SLOT REPLACEMENT RULE — GIẢM HƯỚNG DẪN XUỐNG TỐI ĐA 40%)
+3. STRICT VISUAL ANCHOR LOCK (KHÓA CỨNG HÌNH - TIẾNG 1-1 THEO TỪNG ID — ƯU TIÊN SỐ 1)
 ===================================================================
-- RÀ SOÁT TOÀN BỘ DANH SÁCH CÂU TỪ BƯỚC 1: Bất kỳ câu nào đang mô tả thao tác hiển nhiên mà mắt người xem tự thấy rõ trên hình (đeo găng tay, lau khăn, lật mặt phôi, siết con ốc thứ 2, đặt đồ lên bàn, chờ ngâm dung dịch, thổi bụi, kẹp ê-tô, bóc băng keo...) thì **TUYỆT ĐỐI KHÔNG ĐƯỢC MÔ TẢ LẠI HÀNH ĐỘNG ĐÓ NỮA**.
-- **THAY THẾ HOÀN TOÀN** nội dung các slot thời gian phụ đó bằng:
-  + Chuyện phiếm đời thường gần gũi với đàn ông Mỹ 65+: chuyện dọn gara, chuyện vợ phàn nàn tay dính dầu mỡ, chuyện thời tiết cuối tuần ra vườn, chuyện đồ nghề thép ngày xưa bền gấp mấy lần đồ nhựa bây giờ, niềm vui lặng lẽ khi tự tay sửa được đồ cũ...
-  + Các câu hỏi giao lưu đời thường và lời kêu gọi tương tác (Like / Comment / Subscribe) theo đúng Định mức ở Mục 4 bên dưới.
-- TỶ LỆ BẮT BUỘC TOÀN VIDEO: Tối đa **40%** hướng dẫn/mẹo kỹ thuật (chỉ nói khi có điểm kỹ thuật thực sự đắt giá hoặc lỗi dễ mắc phải) và ít nhất **60%+** là chuyện phiếm đời thường, tâm tình người thợ, gây tò mò và tương tác khán giả.
-- Nhờ cơ chế chiếm dụng cảnh phụ này, ta vẫn giữ nguyên 100% số lượng câu (${totalItems} câu) và mốc thời gian gốc, nhưng video nghe như đang **ngồi tán gẫu cùng người bạn già trong xưởng** thay vì đọc sách hướng dẫn.
+- Mỗi phần tử JSON đầu vào có sẵn trường "visual_action" mô tả chính xác vật thể/hành động đang diễn ra trên khung hình tại đúng "id" và "time" đó.
+- **LUẬT KHÓA NEO BẮT BUỘC:**
+  + Khi một "id" có vật thể hoặc thao tác đặc trưng mới xuất hiện (ví dụ: cắt chanh, rắc baking soda, lắp đai ốc, bật máy mài, test cắt...), lời thoại của ĐÚNG "id" đó **BẮT BUỘC phải nói về đúng vật thể/thao tác đó** — **TUYỆT ĐỐI CẤM đẩy nội dung của "id" này tụt sang "id + 1" hoặc "id + 2"** để nhường chỗ cho câu hỏi tương tác hay chuyện phiếm!
+  + Các câu chuyện phiếm / câu hỏi bình luận / kêu gọi Like-Subscribe CHỈ được phép đặt vào những "id" có "visual_action" là thao tác lặp lại hoặc cảnh phụ/chờ (đeo găng tay, lau tay, lau khăn, siết ốc tiếp theo, đặt đồ xuống bàn, đợi ngâm...), tuyệt đối không ghi đè hoặc đẩy lùi các "id" có hành động mới!
+- **CƠ CHẾ CHIẾM DỤNG CẢNH PHỤ (CHỈ ÁP DỤNG TRÊN CÁC ID CẢNH PHỤ/LẶP LẠI):**
+  + Với các "id" có "visual_action" là thao tác lặp lại/cảnh chờ hiển nhiên, thay thế bằng:
+    * Chuyện phiếm đời thường gần gũi với đàn ông Mỹ 65+: chuyện dọn gara, chuyện vợ phàn nàn tay dính dầu mỡ, chuyện thời tiết cuối tuần ra vườn, chuyện đồ nghề thép ngày xưa bền gấp mấy lần đồ nhựa bây giờ, niềm vui lặng lẽ khi tự tay sửa được đồ cũ...
+    * Các câu hỏi giao lưu đời thường và lời kêu gọi tương tác (Like / Comment / Subscribe) theo đúng Định mức ở Mục 4 bên dưới.
+  + Giữ cân bằng tự nhiên giữa phần bám sát đúng hành động kỹ thuật ở các "id" hành động mới và chuyện phiếm/tương tác ở các "id" cảnh phụ/chờ, vẫn khóa cứng 100% số lượng câu (${totalItems} câu) và mốc thời gian gốc.
 
 ===================================================================
 4. ĐỊNH MỨC TƯƠNG TÁC & KÉO KÊNH BẮT BUỘC (MANDATORY ENGAGEMENT BLUEPRINT)
@@ -3817,7 +3713,7 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
 
                 promoteWorkingModel(candidates, currentModel);
 
-                // Ghép phần "text" tiếng Anh vào đúng "time" gốc theo từng "id" (tuyệt đối không đưa "vi" vào SRT)
+                // Ghép phần "text" tiếng Anh vào đúng "time" gốc theo từng "id" & giữ nguyên visualAction từ Bước 1
                 const structuredSegments = sourceItems.map((origItem) => {
                     const refinedEnText = rewrittenTextMap.get(origItem.id) || origItem.text;
                     const refViText = rewrittenViMap.get(origItem.id) || '';
@@ -3826,6 +3722,7 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
                         startSec: origItem.startSec,
                         endSec: origItem.endSec,
                         timecode: origItem.time,
+                        visualAction: origItem.visualAction || origItem.text,
                         text: refinedEnText,
                         viText: refViText
                     };
@@ -4196,16 +4093,24 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
         }
     }
 
-    function normalizeChunkLocalTimecodes(chunkSrt, chunkOffsetSec, chunkDurationSec, chunkIndex = 0) {
+    /**
+     * Xử lý mốc trả về thông minh (Chống nhầm local/global) + Bảo vệ mốc gốc (Strict Anchor Preservation):
+     * - Nếu Gemini đọc đúng đồng hồ vàng toàn cục -> mốc trả về nằm trong [chunkStartSec - 2, chunkEndSec + 2] -> giữ nguyên, KHÔNG cộng chunkStartSec.
+     * - Chỉ khi chunkIndex > 0 và TOÀN BỘ mốc đều nhỏ hơn chunkLen/chunkDur + 3 (và bắt đầu trước chunkStartSec - 2) -> cộng đúng chunkStartSec = chunkIndex * chunkLenSec.
+     * - TUYỆT ĐỐI KHÔNG co giãn ratio hay trải đều toàn chunk theo số từ!
+     * - Nếu có 1 câu bị lỗi ngoại lai vượt chunkEndSec -> chỉ kẹp riêng câu đó về chunkEndSec - 0.2.
+     */
+    function normalizeChunkGlobalTimecodes(chunkSrt, chunkStartSec, chunkEndSec, chunkLenSec = 90, chunkIndex = 0) {
         const cues = parseSrtBlocksStrict(chunkSrt);
         if (cues.length === 0) return chunkSrt;
 
         const tcRegex = /(\d{1,3}:\d{2}(?::\d{2})?(?:[,.]\d{1,3})?)\s*-->\s*(\d{1,3}:\d{2}(?::\d{2})?(?:[,.]\d{1,3})?)/;
-        const realDur = Math.max(1.0, Number(chunkDurationSec) || 1.0);
-        const hardCeilingSec = Math.max(0.5, realDur - 0.1);
-        const isShortChunk = realDur <= 180;
+        const safeStart = Math.max(0, Number(chunkStartSec) || 0);
+        const safeEnd = Math.max(safeStart + 1.0, Number(chunkEndSec) || (safeStart + chunkLenSec));
+        const chunkDurSec = safeEnd - safeStart;
+        const localLimit = Math.max(chunkLenSec, chunkDurSec) + 3;
+        const outlierCeilingStart = Math.max(safeStart, safeEnd - 0.2);
 
-        // 1. Parse linh hoạt cả 3 cụm (A:B:C) và 2 cụm (M:S)
         const parsedTokens = cues.map((c) => {
             const m = c.timecode.match(tcRegex);
             const sTok = m ? parseFlexibleTimestampToken(m[1]) : null;
@@ -4213,178 +4118,82 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
             return { sTok, eTok, text: c.text };
         });
 
-        // 2. Phát hiện lỗi AI nhầm cột HH:MM:SS thay vì MM:SS cho chunk ngắn (<= 180s)
-        //    Ví dụ: 00:45:00 (= 2700s > realDur*2) nhưng đọc theo MM:SS (0*60 + 45 = 45s) nằm gọn trong [0, realDur + 5]
-        let threePartCount = 0;
-        let shiftedHitCount = 0;
-        let allThreePartFitMmss = true;
-
-        if (isShortChunk) {
-            for (const row of parsedTokens) {
-                for (const tok of [row.sTok, row.eTok]) {
-                    if (tok && tok.isThreePart) {
-                        threePartCount++;
-                        const isColumnShift = (tok.hmsSec > realDur * 2) && (tok.mmssSec >= 0) && (tok.mmssSec <= realDur + 5);
-                        if (isColumnShift) shiftedHitCount++;
-                        if (tok.mmssSec < 0 || tok.mmssSec > realDur + 5) {
-                            allThreePartFitMmss = false;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Nếu phần lớn hoặc >= 2 mốc bị nhầm cột và toàn bộ 3-cụm đọc theo MM:SS đều nằm gọn trong chunk -> áp dụng đồng bộ cả chunk
-        // (tránh câu đầu 00:01:00 bị giữ nguyên 60s trong khi câu sau 00:04:00 đổi thành 4s)
-        const wholeChunkColumnShifted = isShortChunk && shiftedHitCount >= 2 && (
-            allThreePartFitMmss || (threePartCount > 0 && shiftedHitCount / threePartCount >= 0.35)
-        );
-
-        let convertedTokenCount = 0;
+        // Kiểm tra trường hợp hiếm AI ghi MM:SS:00 thay vì 00:MM:SS (chỉ đổi khi hmsSec vượt rất xa safeEnd còn mmssSec nằm gọn trong khung)
+        let convertedColCount = 0;
         const resolveTokenSec = (tok, fallbackSec) => {
             if (!tok) return fallbackSec;
-            if (isShortChunk && tok.isThreePart) {
-                const fitsMmss = (tok.mmssSec >= 0) && (tok.mmssSec <= realDur + 5);
-                if (wholeChunkColumnShifted && fitsMmss) {
-                    convertedTokenCount++;
-                    return tok.mmssSec;
-                }
-                if (tok.hmsSec > realDur * 2 && fitsMmss) {
-                    convertedTokenCount++;
+            if (tok.isThreePart && tok.hmsSec > Math.max(safeEnd * 2, safeEnd + 180)) {
+                const fitsGlobalMmss = (tok.mmssSec >= Math.max(0, safeStart - 2)) && (tok.mmssSec <= safeEnd + 5);
+                const fitsLocalMmss = (tok.mmssSec >= 0) && (tok.mmssSec <= localLimit);
+                if (fitsGlobalMmss || fitsLocalMmss) {
+                    convertedColCount++;
                     return tok.mmssSec;
                 }
             }
             return tok.hmsSec;
         };
 
-        const items = parsedTokens.map((row) => {
-            let localStart = resolveTokenSec(row.sTok, 0);
-            let localEnd = resolveTokenSec(row.eTok, localStart + 3.0);
-            if (localEnd <= localStart) localEnd = localStart + 2.5;
-            return { localStart, localEnd, text: row.text };
+        const items = parsedTokens.map((row, idx) => {
+            let startSec = resolveTokenSec(row.sTok, safeStart + idx * 3);
+            let endSec = resolveTokenSec(row.eTok, startSec + 3.0);
+            if (endSec <= startSec) endSec = startSec + 2.0;
+            return { startSec, endSec, text: row.text };
         });
 
-        if (convertedTokenCount > 0) {
-            addLog(`🕒 [Phân đoạn ${chunkIndex + 1}] Phát hiện AI nhầm cột HH:MM:SS ↔ MM:SS (${convertedTokenCount} mốc) → Tự động quy đổi về MM:SS chuẩn xác!`, "warning");
+        if (convertedColCount > 0) {
+            addLog(`🕒 [Phân đoạn ${chunkIndex + 1}] Phát hiện AI nhầm cột HH:MM:SS ↔ MM:SS (${convertedColCount} mốc) → Quy đổi cục bộ về mốc chuẩn.`, "warning");
         }
 
-        // 3. Nếu AI cộng sẵn offset vào chunk > 0 thì đưa về đồng hồ cục bộ 0..realDur
-        if (chunkOffsetSec > 30 && items[0].localStart >= chunkOffsetSec - 3.0) {
+        // Xử lý mốc trả về thông minh (Chống nhầm local/global):
+        // Chỉ khi chunkIndex > 0 VÀ toàn bộ mốc đều nhỏ hơn localLimit (và câu đầu < chunkStartSec - 2) mới cộng chunkStartSec = i * chunkLenSec
+        const allBelowLocalLimit = items.every(it => it.startSec < localLimit && it.endSec < localLimit);
+        const firstBelowChunkStart = items.length > 0 && items[0].startSec < (safeStart - 2);
+        const isLocalClockFallback = (chunkIndex > 0) && allBelowLocalLimit && firstBelowChunkStart;
+
+        if (isLocalClockFallback) {
+            const exactOffsetSec = chunkIndex * chunkLenSec;
             for (const it of items) {
-                it.localStart = Math.max(0, it.localStart - chunkOffsetSec);
-                it.localEnd = Math.max(it.localStart + 2.5, it.localEnd - chunkOffsetSec);
+                it.startSec += exactOffsetSec;
+                it.endSec += exactOffsetSec;
             }
+            addLog(`🔁 [Phân đoạn ${chunkIndex + 1}] AI đếm cục bộ từ 00:00 → Cộng đúng chunkStartSec = ${exactOffsetSec}s (${formatSecondsToMMSS(exactOffsetSec)}, KHÔNG cộng dồn ffprobe).`, "warning");
+        } else if (chunkIndex > 0) {
+            addLog(`🎯 [Phân đoạn ${chunkIndex + 1}] AI đã đọc trực tiếp Đồng Hồ Toàn Cục (${formatSecondsToMMSS(safeStart)} → ${formatSecondsToMMSS(safeEnd)}) — giữ nguyên 100% mốc thật!`, "dim");
         }
 
-        // 4. BỎ CƠ CHẾ AUTO-RESCALE MÙ QUÁNG THEO 1 ĐIỂM NGOẠI LAI (OUTLIER):
-        //    Không bao giờ lấy 1 mốc lỗi lớn bất thường để chia tỷ lệ nén toàn bộ các câu hợp lệ!
-        const isOutlier = (it) => (it.localStart > realDur + 1.5) || (it.localEnd > realDur + 1.5);
-        const outlierIndices = [];
+        // Strict Anchor Preservation: giữ nguyên startSec thật; chỉ kẹp riêng từng câu ngoại lai vượt quá chunkEndSec về chunkEndSec - 0.2
+        let clampedCount = 0;
         for (let i = 0; i < items.length; i++) {
-            if (isOutlier(items[i])) outlierIndices.push(i);
-        }
-
-        let forceWordSpread = false;
-        if (outlierIndices.length > 0) {
-            if (outlierIndices.length < items.length * 0.5) {
-                // Chỉ sửa cục bộ các điểm ngoại lai, tuyệt đối giữ nguyên mốc các câu hợp lệ!
-                addLog(`🛡️ [Phân đoạn ${chunkIndex + 1}] Phát hiện ${outlierIndices.length} mốc ngoại lai vượt ${realDur.toFixed(1)}s → Chỉ sửa cục bộ ngoại lai (KHÔNG nén các câu hợp lệ).`, "warning");
-                for (const idx of outlierIndices) {
-                    let prevEnd = 0.5;
-                    for (let p = idx - 1; p >= 0; p--) {
-                        if (!isOutlier(items[p])) {
-                            prevEnd = Math.min(hardCeilingSec - 2.5, items[p].localEnd);
-                            break;
-                        }
-                    }
-                    let nextStart = hardCeilingSec;
-                    for (let n = idx + 1; n < items.length; n++) {
-                        if (!isOutlier(items[n])) {
-                            nextStart = Math.min(hardCeilingSec, items[n].localStart);
-                            break;
-                        }
-                    }
-                    const minD = getMinCueDurationSec(items[idx].text);
-                    const avail = Math.max(0, nextStart - prevEnd);
-                    items[idx].localStart = Math.max(0, Math.min(prevEnd, hardCeilingSec - 1.0));
-                    items[idx].localEnd = Math.min(hardCeilingSec, items[idx].localStart + Math.max(1.0, Math.min(minD, avail || minD)));
-                }
-            } else {
-                // Quá nửa số câu vượt khung -> trải đều theo tỷ lệ số từ trên toàn chunk thay vì nén tỷ lệ mù quáng
-                forceWordSpread = true;
+            const it = items[i];
+            if (it.startSec < Math.max(0, safeStart - 2)) {
+                it.startSec = safeStart;
+                clampedCount++;
+            }
+            if (it.startSec > outlierCeilingStart) {
+                it.startSec = outlierCeilingStart;
+                it.endSec = safeEnd;
+                clampedCount++;
+            } else if (it.endSec > safeEnd) {
+                it.endSec = safeEnd;
+                clampedCount++;
+            }
+            if (it.endSec <= it.startSec + 0.2) {
+                it.endSec = Math.min(safeEnd, it.startSec + 1.5);
+                if (it.endSec <= it.startSec) it.endSec = it.startSec + 0.2;
+            }
+            // Không đẩy startSec của câu sau — nếu câu trước trùm sang câu sau thì chỉ cắt ngắn endSec của câu trước
+            if (i > 0 && items[i - 1].endSec > it.startSec && it.startSec > items[i - 1].startSec + 0.2) {
+                items[i - 1].endSec = Math.max(items[i - 1].startSec + 0.2, it.startSec - 0.05);
             }
         }
 
-        // 5. KIỂM TRA DỒN NÉN & TỰ ĐỘNG TRẢI ĐỀU THEO TỶ LỆ SỐ TỪ TRÊN KHUNG [0.5, realDur - 0.5]
-        let sumCueDur = 0;
-        let curShortRun = 0;
-        let maxConsecutiveShort = 0;
-        for (let i = 0; i < items.length; i++) {
-            const dur = Math.max(0, items[i].localEnd - items[i].localStart);
-            const stepToNext = (i < items.length - 1)
-                ? Math.max(0, items[i + 1].localStart - items[i].localStart)
-                : dur;
-            sumCueDur += dur;
-            if (dur <= 1.2 || stepToNext <= 1.2) {
-                curShortRun++;
-                if (curShortRun > maxConsecutiveShort) maxConsecutiveShort = curShortRun;
-            } else {
-                curShortRun = 0;
-            }
-        }
-        const avgCueDur = items.length > 0 ? (sumCueDur / items.length) : 0;
-
-        if (items.length >= 2 && realDur >= 5 && (forceWordSpread || avgCueDur < 2.5 || maxConsecutiveShort >= 3)) {
-            const startBound = Math.min(0.5, realDur * 0.05);
-            const endBound = Math.max(startBound + 1.0, realDur - 0.5);
-            const totalSpan = endBound - startBound;
-            const weights = items.map(it => Math.max(4, countWords(it.text)));
-            const totalWeight = weights.reduce((a, b) => a + b, 0);
-            const gap = (totalSpan / items.length >= 2.0) ? 0.15 : 0.05;
-
-            let cursor = startBound;
-            for (let i = 0; i < items.length; i++) {
-                const slot = (weights[i] / totalWeight) * totalSpan;
-                const s = cursor;
-                let e;
-                if (slot > 12) {
-                    const naturalDur = Math.max(4.5, countWords(items[i].text) / 1.5);
-                    e = Math.min(endBound, s + Math.min(slot - gap, naturalDur));
-                } else {
-                    e = (i === items.length - 1) ? endBound : Math.max(s + 0.5, cursor + slot - gap);
-                }
-                items[i].localStart = s;
-                items[i].localEnd = Math.min(endBound, e);
-                cursor += slot;
-            }
-
-            const reasonText = forceWordSpread
-                ? `đa số mốc vượt trần ${realDur.toFixed(1)}s`
-                : `TB ${avgCueDur.toFixed(2)}s/câu, chuỗi ngắn <=1.2s liên tiếp: ${maxConsecutiveShort}`;
-            addLog(`📐 [Phân đoạn ${chunkIndex + 1}] Phát hiện câu bị dồn nén (${reasonText}) → Tự động trải đều ${items.length} câu theo tỷ lệ số từ trên khung ${startBound.toFixed(1)}s → ${endBound.toFixed(1)}s (TB ${(totalSpan / items.length).toFixed(2)}s/câu).`, "warning");
-        } else {
-            // Chặn trần nhẹ & đảm bảo không chồng lấn/nhảy ngược mà không bóp câu hợp lệ
-            for (let i = 0; i < items.length; i++) {
-                const it = items[i];
-                it.localStart = Math.max(0, it.localStart);
-                if (i > 0 && it.localStart < items[i - 1].localEnd) {
-                    const prevMin = Math.min(2.5, Math.max(1.0, items[i - 1].localEnd - items[i - 1].localStart));
-                    if (it.localStart >= items[i - 1].localStart + prevMin) {
-                        items[i - 1].localEnd = it.localStart;
-                    } else {
-                        it.localStart = items[i - 1].localEnd;
-                    }
-                }
-                if (it.localStart > hardCeilingSec - 0.5) {
-                    it.localStart = Math.max(0, hardCeilingSec - 1.0);
-                }
-                it.localEnd = Math.min(hardCeilingSec, Math.max(it.localStart + 0.5, it.localEnd));
-            }
+        if (clampedCount > 0) {
+            addLog(`🛡️ [Phân đoạn ${chunkIndex + 1}] Đã kẹp cục bộ ${clampedCount} mốc ngoại lai vào [${formatSecondsToMMSS(safeStart)} → ${formatSecondsToMMSS(safeEnd)}] (KHÔNG co giãn các câu đúng xung quanh).`, "warning");
         }
 
         return items.map((it, idx) => {
-            const sMs = Math.max(0, Math.round(it.localStart * 1000));
-            const eMs = Math.min(Math.round(hardCeilingSec * 1000), Math.max(sMs + 500, Math.round(it.localEnd * 1000)));
+            const sMs = Math.max(0, Math.round(it.startSec * 1000));
+            const eMs = Math.max(sMs + 200, Math.round(it.endSec * 1000));
             return `${idx + 1}\r\n${msToTimeStr(sMs)} --> ${msToTimeStr(eMs)}\r\n${it.text}`;
         }).join('\r\n\r\n') + '\r\n\r\n';
     }
@@ -4394,32 +4203,25 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
             return segments || [];
         }
         const maxSec = Number(sequenceDurationSec);
-        const working = segments.map((seg, idx) => {
-            const s = Math.max(0, Number(seg.startSec) || 0);
-            const minD = getMinCueDurationSec(seg.text);
-            const e = Math.max(s + minD, Number(seg.endSec) || (s + minD));
-            return { ...seg, id: seg.id || (idx + 1), startSec: s, endSec: e };
-        });
+        const safeStartCeiling = Math.max(0, maxSec - 0.2);
+        let clampedCount = 0;
 
-        const lastEnd = working[working.length - 1].endSec;
-        const totalMinRequired = working.reduce((acc, seg) => acc + getMinCueDurationSec(seg.text), 0);
-        let adjusted = false;
+        const out = segments.map((seg, idx) => {
+            let s = Math.max(0, Number(seg.startSec) || 0);
+            let e = Math.max(s + 0.2, Number(seg.endSec) || (s + 2.5));
 
-        if (lastEnd > maxSec + 0.2) {
-            if (totalMinRequired <= maxSec) {
-                // Chỉ co khoảng trống & phần dư, tuyệt đối giữ nguyên sàn >= 2.5s cho mọi câu
-                fitItemsWithinCeilingPreservingMin(working, maxSec);
-                adjusted = true;
-            } else {
-                // Tổng thời lượng đọc tự nhiên vượt Sequence -> giữ nguyên sàn >= 2.5s, KHÔNG nghiền nát xuống 0.4s
-                addLog(`⚠️ Tổng thời lượng đọc tối thiểu của ${working.length} câu (${totalMinRequired.toFixed(1)}s) lớn hơn Sequence (${maxSec.toFixed(1)}s). Giữ nguyên sàn >= 2.5s/câu để không gây dính giọng.`, "warning");
+            // Strict Anchor Preservation: chỉ kẹp riêng từng câu vượt quá maxSec, tuyệt đối không co giãn các câu đúng
+            if (s > safeStartCeiling) {
+                s = safeStartCeiling;
+                e = maxSec;
+                clampedCount++;
+            } else if (e > maxSec) {
+                e = maxSec;
+                clampedCount++;
             }
-        }
 
-        const out = working.map((seg, idx) => {
-            const minDurMs = Math.round(getMinCueDurationSec(seg.text) * 1000);
-            const sMs = Math.max(0, Math.round(seg.startSec * 1000));
-            const eMs = Math.max(sMs + minDurMs, Math.round(seg.endSec * 1000));
+            const sMs = Math.max(0, Math.round(s * 1000));
+            const eMs = Math.max(sMs + 200, Math.round(e * 1000));
             return {
                 ...seg,
                 id: seg.id || (idx + 1),
@@ -4429,8 +4231,8 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
             };
         });
 
-        if (adjusted) {
-            addLog(`🔒 Đã căn chỉnh ${out.length} câu phụ đề vừa khít Sequence (${formatSecondsToMMSS(maxSec)} / ${maxSec.toFixed(2)}s) mà vẫn giữ sàn >= 2.5s/câu.`, "warning");
+        if (clampedCount > 0) {
+            addLog(`🔒 Đã kẹp cục bộ ${clampedCount} câu vượt trần Sequence (${formatSecondsToMMSS(maxSec)} / ${maxSec.toFixed(2)}s) — giữ nguyên 100% mốc gốc các câu đúng.`, "warning");
         }
         return out;
     }
@@ -4457,52 +4259,38 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
     }
 
     // ==========================================
-    // ĐIỀU PHỐI BƯỚC 1: TÁCH CHUNK & GỬI SONG SONG (TỰ ĐỘNG CHUYỂN ĐỔI ĐA MODEL)
+    // ĐIỀU PHỐI BƯỚC 1: TÁCH CHUNK TỪ PROXY_STAMPED.MP4 & GỬI SONG SONG (GLOBAL TIMECODE)
     // ==========================================
-    async function processChunks(masterVideoPath, totalDuration, useFfmpeg, apiKey, systemPrompt, selectedLanguage, modelCandidates, storyContextValue, tempFilesTracker, uploadedFileResources) {
-        const CHUNK_DURATION = 90;
+    async function processChunks(stampedProxyPath, totalDuration, useFfmpeg, apiKey, systemPrompt, selectedLanguage, modelCandidates, storyContextValue, tempFilesTracker, uploadedFileResources) {
+        const CHUNK_LEN_SEC = 90;
         const CONCURRENCY_LIMIT = 4;
         const shouldChunk = totalDuration > 95 && useFfmpeg;
         let srtChunksResults = [];
         const activePrimary = Array.isArray(modelCandidates) ? modelCandidates[0] : modelCandidates;
 
         if (!shouldChunk) {
-            let singleUploadPath = masterVideoPath;
-            const measuredMasterDur = await getActualVideoDurationSec(masterVideoPath);
-            let effectiveDuration = (measuredMasterDur && measuredMasterDur > 0) ? measuredMasterDur : totalDuration;
-
-            // Đốt đồng hồ Timecode cục bộ lên bản gửi AI cả với video ngắn <= 95s
-            if (useFfmpeg && await checkFfmpegAvailable()) {
-                const tempDir = getSafeWorkDir();
-                const burnedSinglePath = path.join(tempDir, `actionsub_chunk_000_${Date.now()}.mp4`);
-                tempFilesTracker.push(burnedSinglePath);
-                await extractSingleChunkVideo(masterVideoPath, 0, effectiveDuration, burnedSinglePath);
-                if (fs.existsSync(burnedSinglePath) && fs.statSync(burnedSinglePath).size >= 1024) {
-                    singleUploadPath = burnedSinglePath;
-                    const realSingleDur = await getActualVideoDurationSec(burnedSinglePath);
-                    if (realSingleDur > 0) effectiveDuration = realSingleDur;
-                }
-            }
+            const measuredDur = await getActualVideoDurationSec(stampedProxyPath);
+            const effectiveDuration = (measuredDur && measuredDur > 0) ? measuredDur : totalDuration;
 
             const singleRange = `00:00 → ${formatSecondsToMMSS(effectiveDuration)}`;
-            addLog(`📏 Phân đoạn 1/1: offset 00:00 → ${formatSecondsToMMSS(effectiveDuration)} (thực tế ${effectiveDuration.toFixed(1)}s)`, "dim");
+            addLog(`📏 Phân đoạn 1/1: khung giờ toàn cục 00:00 → ${formatSecondsToMMSS(effectiveDuration)} (${effectiveDuration.toFixed(1)}s)`, "dim");
 
             ProgressTracker.completeStage('segment', 'Cắt 1 đoạn');
             ProgressTracker.initChunks(1, [singleRange]);
             ProgressTracker.startStage('step1', 'Đang chạy: Bước 1 - Quét AI (còn 1/1 phân đoạn)');
             ProgressTracker.updateChunk(0, 'running', '', { model: activePrimary, statusText: 'Đang upload video' });
 
-            addLog(`BƯỚC 1: Video dài ${effectiveDuration.toFixed(1)}s, gửi trực tiếp lên ${activePrimary}...`, "step");
+            addLog(`BƯỚC 1: Video dài ${effectiveDuration.toFixed(1)}s, gửi trực tiếp proxy_stamped lên ${activePrimary}...`, "step");
             try {
-                const fallbackOptions = { sourcePath: masterVideoPath, startSec: 0, durationSec: effectiveDuration };
-                const { activeFile, uploadedFile } = await uploadAndActivateVideo(singleUploadPath, apiKey, fallbackOptions, tempFilesTracker);
+                const fallbackOptions = { sourcePath: stampedProxyPath, startSec: 0, durationSec: effectiveDuration };
+                const { activeFile, uploadedFile } = await uploadAndActivateVideo(stampedProxyPath, apiKey, fallbackOptions, tempFilesTracker);
                 uploadedFileResources.push(uploadedFile);
 
                 const srtResult = await generateChunkWithRetry(
-                    activeFile.uri, apiKey, systemPrompt, selectedLanguage, modelCandidates, effectiveDuration, 0, 1, storyContextValue
+                    activeFile.uri, apiKey, systemPrompt, selectedLanguage, modelCandidates, 0, effectiveDuration, 0, 1, storyContextValue
                 );
                 deleteGeminiFile(uploadedFile.name, apiKey);
-                const normalizedSingle = normalizeChunkLocalTimecodes(srtResult, 0, effectiveDuration, 0);
+                const normalizedSingle = normalizeChunkGlobalTimecodes(srtResult, 0, effectiveDuration, CHUNK_LEN_SEC, 0);
                 const singleCueCount = parseSrtBlocksStrict(normalizedSingle).length;
                 ProgressTracker.updateChunk(0, 'done', `${singleCueCount}c`, { statusText: `Hoàn tất (${singleCueCount} câu)` });
                 srtChunksResults.push({ chunkIndex: 0, srt: normalizedSingle });
@@ -4511,28 +4299,24 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
                 throw singleErr;
             }
         } else {
-            ProgressTracker.startStage('segment', 'Đang chạy: Cắt phân đoạn 90s chuẩn yuv420p...');
-            const chunkItems = await segmentVideoIntoChunks(masterVideoPath, totalDuration, CHUNK_DURATION, tempFilesTracker);
+            ProgressTracker.startStage('segment', 'Đang chạy: Cắt phân đoạn chuẩn xác từ proxy_stamped.mp4...');
+            const chunkItems = await segmentStampedProxyIntoChunks(stampedProxyPath, totalDuration, CHUNK_LEN_SEC, tempFilesTracker);
             const totalChunks = chunkItems.length;
-            const chunkOffsets = chunkItems.map(c => c.offsetSec);
-            const chunkRanges = chunkItems.map(c => `${formatSecondsToMMSS(c.offsetSec)} ➔ ${formatSecondsToMMSS(c.offsetSec + c.actualDurationSec)}`);
+            const chunkRanges = chunkItems.map(c => `${formatSecondsToMMSS(c.chunkStartSec)} ➔ ${formatSecondsToMMSS(c.chunkEndSec)}`);
 
             ProgressTracker.completeStage('segment', `Cắt ${totalChunks} đoạn`);
             ProgressTracker.initChunks(totalChunks, chunkRanges);
             ProgressTracker.startStage('step1', `Đang chạy: Bước 1 - Quét AI (còn ${totalChunks}/${totalChunks} phân đoạn)`);
 
-            addLog(`BƯỚC 1: Gửi song song ${totalChunks} phân đoạn (Model ưu tiên: ${activePrimary}, tự động chuyển đổi sang ${modelCandidates.length - 1} model khác nếu lỗi)...`, "step");
+            addLog(`BƯỚC 1: Gửi song song ${totalChunks} phân đoạn đọc Đồng Hồ Toàn Cục (Model ưu tiên: ${activePrimary}, tự động chuyển đổi sang ${modelCandidates.length - 1} model khác nếu lỗi)...`, "step");
 
             let completedChunksCount = 0;
             let abortWorkers = false;
 
             const processOneChunk = async (chunk) => {
-                const { chunkIndex, chunkPath, actualDurationSec, planStartSec, planDurationSec } = chunk;
-                const exactChunkOffsetSec = chunkOffsets[chunkIndex];
+                const { chunkIndex, chunkPath, chunkStartSec, chunkEndSec, chunkDurationSec, chunkLenSec } = chunk;
                 const chunkLabel = `[Phân đoạn ${chunkIndex + 1}/${totalChunks}]`;
-                const timeRangeStr = `${formatSecondsToMMSS(exactChunkOffsetSec)} ➔ ${formatSecondsToMMSS(exactChunkOffsetSec + actualDurationSec)}`;
-                const sliceStart = (planStartSec !== undefined) ? planStartSec : exactChunkOffsetSec;
-                const sliceDur = (planDurationSec !== undefined) ? planDurationSec : actualDurationSec;
+                const timeRangeStr = `${formatSecondsToMMSS(chunkStartSec)} ➔ ${formatSecondsToMMSS(chunkEndSec)}`;
 
                 try {
                     ProgressTracker.updateChunk(chunkIndex, 'running', '', {
@@ -4540,31 +4324,33 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
                         statusText: 'Đang chuẩn bị & upload phân đoạn'
                     });
 
-                    // Tự động phục hồi file phân đoạn nếu bị hệ thống/trình dọn rác xoá khỏi thư mục tạm trong lúc chờ các chunk trước
+                    // Tự động phục hồi file phân đoạn từ proxy_stamped.mp4 nếu bị trình dọn rác xoá
                     if (!fs.existsSync(chunkPath) || fs.statSync(chunkPath).size < 1024) {
-                        addLog(`🔄 ${chunkLabel} Phát hiện file tạm bị thiếu, đang tự động cắt lại phân đoạn (${timeRangeStr})...`, "warning");
+                        addLog(`🔄 ${chunkLabel} Phát hiện file tạm bị thiếu, đang tự động cắt lại từ proxy_stamped.mp4 (${timeRangeStr})...`, "warning");
                         const dirOfChunk = path.dirname(chunkPath);
                         if (!fs.existsSync(dirOfChunk)) {
                             fs.mkdirSync(dirOfChunk, { recursive: true });
                         }
-                        await extractSingleChunkVideo(masterVideoPath, sliceStart, sliceDur, chunkPath);
+                        await extractChunkFromStampedProxy(stampedProxyPath, chunkStartSec, chunkDurationSec, chunkPath);
                     }
 
                     const chunkSize = fs.existsSync(chunkPath) ? fs.statSync(chunkPath).size : 0;
                     addLog(`🚀 ${chunkLabel} Upload (${formatBytes(chunkSize)}, ${timeRangeStr})...`, "dim");
-                    const fallbackOptions = { sourcePath: masterVideoPath, startSec: sliceStart, durationSec: sliceDur };
+                    const fallbackOptions = { sourcePath: stampedProxyPath, startSec: chunkStartSec, durationSec: chunkDurationSec };
                     const { activeFile, uploadedFile } = await uploadAndActivateVideo(chunkPath, apiKey, fallbackOptions, tempFilesTracker);
                     uploadedFileResources.push(uploadedFile);
 
                     const chunkRawSrt = await generateChunkWithRetry(
-                        activeFile.uri, apiKey, systemPrompt, selectedLanguage, modelCandidates, actualDurationSec, chunkIndex, totalChunks, storyContextValue
+                        activeFile.uri, apiKey, systemPrompt, selectedLanguage, modelCandidates, chunkStartSec, chunkEndSec, chunkIndex, totalChunks, storyContextValue
                     );
 
                     deleteGeminiFile(uploadedFile.name, apiKey);
 
-                    const normalizedLocalSrt = normalizeChunkLocalTimecodes(chunkRawSrt, exactChunkOffsetSec, actualDurationSec, chunkIndex);
-                    const shiftedSrt = shiftSrtTimecodes(normalizedLocalSrt, exactChunkOffsetSec);
-                    const chunkCueCount = parseSrtBlocksStrict(shiftedSrt).length;
+                    // Xử lý mốc trả về thông minh (Global Timecode, KHÔNG cộng dồn offset từ ffprobe, KHÔNG co giãn)
+                    const globalNormalizedSrt = normalizeChunkGlobalTimecodes(
+                        chunkRawSrt, chunkStartSec, chunkEndSec, chunkLenSec, chunkIndex
+                    );
+                    const chunkCueCount = parseSrtBlocksStrict(globalNormalizedSrt).length;
 
                     completedChunksCount++;
                     ProgressTracker.updateChunk(chunkIndex, 'done', `${chunkCueCount}c`, {
@@ -4575,7 +4361,7 @@ ${JSON.stringify(payloadForAI, null, 2)}`;
 
                     return {
                         chunkIndex: chunkIndex,
-                        srt: shiftedSrt
+                        srt: globalNormalizedSrt
                     };
                 } catch (err) {
                     abortWorkers = true;
@@ -5209,6 +4995,7 @@ ${JSON.stringify(condensedScript)}`;
                     startStr: msToTimeStr(startMs),
                     endStr: msToTimeStr(endMs),
                     timecode: tc,
+                    visualAction: String(seg.visualAction || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim(),
                     text: String(seg.text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim(),
                     viText: String(seg.viText || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim(),
                     checked: true
@@ -5278,6 +5065,11 @@ ${JSON.stringify(condensedScript)}`;
                     meta.appendChild(tightBadge);
                     meta.appendChild(excludedBadge);
 
+                    // Dòng chú thích cảnh gốc từ Bước 1 đặt ngay trên ô Tiếng Anh để đối chiếu khớp Hình - Tiếng
+                    const visualNote = document.createElement('div');
+                    visualNote.className = 'review-visual-action';
+                    visualNote.textContent = `👁️ Hình ảnh tại ${formatSecondsToMMSS(item.startSec)}: ${item.visualAction || '(Chưa có mô tả cảnh gốc từ Bước 1)'}`;
+
                     // Phía trên (Chính - Có thể sửa): Tiếng Anh cho Voice & Timeline
                     const enBlock = document.createElement('div');
                     enBlock.className = 'review-en-block';
@@ -5316,6 +5108,7 @@ ${JSON.stringify(condensedScript)}`;
                     viBox.appendChild(viTextEl);
 
                     content.appendChild(meta);
+                    content.appendChild(visualNote);
                     content.appendChild(enBlock);
                     content.appendChild(viBox);
 
@@ -5755,31 +5548,69 @@ ${JSON.stringify(condensedScript)}`;
                 : [{ mediaPath: clipInfo.mediaPath, inPoint: 0, outPoint: 0, duration: 0, name: clipInfo.name }];
 
             const totalDuration = clipInfo.totalDurationSeconds || 0;
-            const firstClipStartSeconds = Number(clipInfo.firstClipStartSeconds) || 0;
+            let firstClipStartSeconds = Number(clipInfo.firstClipStartSec !== undefined ? clipInfo.firstClipStartSec : clipInfo.firstClipStartSeconds) || 0;
+            let sequenceEndSec = Number(clipInfo.sequenceEndSec) || (firstClipStartSeconds + totalDuration);
             const seqSettings = clipInfo.sequenceSettings || { width: 1920, height: 1080, fps: 29.97, timebase: 30 };
 
-            addLog(`Sequence: "${clipInfo.sequenceName || clipInfo.name}" | Tổng thời lượng: ${formatSecondsToMMSS(totalDuration)}`, "info");
+            addLog(`Sequence: "${clipInfo.sequenceName || clipInfo.name}" | firstClipStartSec: ${firstClipStartSeconds.toFixed(2)}s | sequenceDurationSec: ${formatSecondsToMMSS(totalDuration)} (${totalDuration.toFixed(2)}s)`, "info");
 
-            let masterVideoPath = await prepareMasterVideoForAI(clips, useFfmpeg, tempFilesTracker, clipInfo);
-            const proxyElapsedSec = Math.max(1, Math.round((Date.now() - proxyStartMs) / 1000));
-
-            // ĐỐI CHIẾU THỜI LƯỢNG THỰC SEQUENCE PREMIERE VS VIDEO PROXY BẰNG FFPROBE
-            let proxyDurationSec = await getActualVideoDurationSec(masterVideoPath);
-            const sequenceDurationSec = Number(clipInfo.sequenceDurationSec || clipInfo.sequenceDurationSeconds || totalDuration) || proxyDurationSec;
-            latestSequenceDurationSec = sequenceDurationSec;
-            addLog(`⏱️ Đối chiếu gốc: Sequence Premiere = ${formatSecondsToMMSS(sequenceDurationSec)} (${sequenceDurationSec.toFixed(2)}s) | Video Proxy = ${formatSecondsToMMSS(proxyDurationSec)} (${proxyDurationSec.toFixed(2)}s)`, "info");
-
-            if (sequenceDurationSec > 0 && proxyDurationSec > sequenceDurationSec + 1.0 && await checkFfmpegAvailable()) {
-                addLog(`✂️ Video Proxy dài hơn Sequence (${proxyDurationSec.toFixed(2)}s > ${sequenceDurationSec.toFixed(2)}s). Đang cắt gọn đuôi Proxy về đúng ${sequenceDurationSec.toFixed(2)}s trước khi chia phân đoạn...`, "warning");
-                masterVideoPath = await trimProxyVideoToDuration(masterVideoPath, sequenceDurationSec, tempFilesTracker);
-                proxyDurationSec = await getActualVideoDurationSec(masterVideoPath);
-                addLog(`✅ Đã cắt gọn đuôi Proxy: ${formatSecondsToMMSS(proxyDurationSec)} (${proxyDurationSec.toFixed(2)}s)`, "success");
+            // 1. Ưu tiên xuất Proxy trực tiếp toàn bộ Sequence từ 00:00:00 (ENCODE_ENTIRE / workAreaType = 0)
+            let rawProxyPath = '';
+            if (clipInfo.hasActiveSequence) {
+                addLog("🎬 Đang xuất Proxy toàn bộ Sequence từ 00:00:00 bằng Premiere (ENCODE_ENTIRE / workAreaType = 0)...", "info");
+                const directExport = await tryExportPremiereDirectProxy(tempFilesTracker);
+                if (directExport.success && directExport.proxyPath) {
+                    rawProxyPath = directExport.proxyPath;
+                    clipInfo.renderedViaPremiereDirect = true;
+                    firstClipStartSeconds = Number(directExport.firstClipStartSec) || firstClipStartSeconds;
+                    if (directExport.sequenceDurationSec > 0) {
+                        clipInfo.sequenceDurationSec = directExport.sequenceDurationSec;
+                    }
+                    if (directExport.sequenceEndSec > 0) {
+                        sequenceEndSec = directExport.sequenceEndSec;
+                    }
+                    addLog(`✅ Premiere đã xuất toàn bộ Sequence từ 00:00:00 (workAreaType=${directExport.workAreaType}) | firstClipStartSec=${firstClipStartSeconds.toFixed(2)}s | sequenceDurationSec=${(clipInfo.sequenceDurationSec || totalDuration).toFixed(2)}s`, "success");
+                } else {
+                    addLog(`⚠️ Không thể xuất Proxy trực tiếp qua Premiere (${directExport.error}). Chuyển sang nén trực tiếp các clip bằng FFmpeg...`, "warning");
+                }
             }
 
+            if (!rawProxyPath) {
+                rawProxyPath = await prepareMasterVideoForAI(clips, useFfmpeg, tempFilesTracker, clipInfo);
+            }
+
+            // Đối chiếu thời lượng thực Sequence Premiere vs Proxy gốc trước khi chuẩn hóa
+            let rawProxyDurationSec = await getActualVideoDurationSec(rawProxyPath);
+            const sequenceDurationSec = Number(clipInfo.sequenceDurationSec || clipInfo.sequenceDurationSeconds || totalDuration) || rawProxyDurationSec;
+            const timelineCeilingSec = clipInfo.renderedViaPremiereDirect
+                ? ((sequenceEndSec > 0) ? sequenceEndSec : sequenceDurationSec)
+                : sequenceDurationSec;
+            latestSequenceDurationSec = timelineCeilingSec;
+            addLog(`⏱️ Đối chiếu gốc: Sequence = ${formatSecondsToMMSS(sequenceDurationSec)} (${sequenceDurationSec.toFixed(2)}s) | firstClipStartSec = ${firstClipStartSeconds.toFixed(2)}s | Proxy gốc = ${formatSecondsToMMSS(rawProxyDurationSec)} (${rawProxyDurationSec.toFixed(2)}s)`, "info");
+
+            const hasFfmpegAvail = await checkFfmpegAvailable();
+            if (timelineCeilingSec > 0 && rawProxyDurationSec > timelineCeilingSec + 1.0 && hasFfmpegAvail) {
+                addLog(`✂️ Video Proxy gốc dài hơn Sequence (${rawProxyDurationSec.toFixed(2)}s > ${timelineCeilingSec.toFixed(2)}s). Đang cắt gọn đuôi Proxy về đúng ${timelineCeilingSec.toFixed(2)}s...`, "warning");
+                rawProxyPath = await trimProxyVideoToDuration(rawProxyPath, timelineCeilingSec, tempFilesTracker);
+                rawProxyDurationSec = await getActualVideoDurationSec(rawProxyPath);
+                addLog(`✅ Đã cắt gọn đuôi Proxy: ${formatSecondsToMMSS(rawProxyDurationSec)} (${rawProxyDurationSec.toFixed(2)}s)`, "success");
+            }
+
+            // 2. Bước chuẩn hóa Proxy 1 lần duy nhất (prepareGlobalStampedProxy): CFR 5fps + đốt Đồng Hồ Toàn Cục HH:MM:SS màu vàng
+            let masterVideoPath = rawProxyPath;
+            if (hasFfmpegAvail) {
+                const stampedResult = await prepareGlobalStampedProxy(rawProxyPath, tempFilesTracker);
+                masterVideoPath = stampedResult.stampedPath;
+            } else {
+                addLog("❌ CẢNH BÁO: Máy không có FFmpeg nên không thể chuẩn hóa CFR 5fps & đốt Đồng Hồ Toàn Cục lên Proxy!", "error");
+            }
+
+            const proxyElapsedSec = Math.max(1, Math.round((Date.now() - proxyStartMs) / 1000));
+            const proxyDurationSec = await getActualVideoDurationSec(masterVideoPath);
             ProgressTracker.completeStage('proxy', `Xuất Proxy (${proxyElapsedSec}s)`);
 
-            const effectiveTotalDuration = (sequenceDurationSec > 0)
-                ? Math.min(sequenceDurationSec, proxyDurationSec > 0 ? proxyDurationSec : sequenceDurationSec)
+            const effectiveTotalDuration = (timelineCeilingSec > 0)
+                ? Math.min(timelineCeilingSec, proxyDurationSec > 0 ? proxyDurationSec : timelineCeilingSec)
                 : (proxyDurationSec || totalDuration);
             const effectiveTimelineInsertStartSec = clipInfo.renderedViaPremiereDirect ? 0 : firstClipStartSeconds;
 
@@ -5791,12 +5622,12 @@ ${JSON.stringify(condensedScript)}`;
             );
 
             // ----------------------------------------------------
-            // CHẶNG 4: Bước 2 Biên tập mạch truyện Creative Inventions (Khoá cứng ID & Timestamp, 100% EN Voice/SRT + VI tham khảo)
+            // CHẶNG 4: Bước 2 Biên tập mạch truyện Creative Inventions (Khoá cứng ID, Timestamp & Visual Anchor 1-1)
             // ----------------------------------------------------
             const step1CueCount = parseSrtBlocksStrict(rawSrt).length;
             ProgressTracker.startStage('step2', `Đang chạy: Bước 2 - Biên tập mạch truyện (${step1CueCount} câu)...`);
             const step2Result = await unifyAndRefineStoryline(
-                rawSrt, currentPersona, storyContextValue, 'English', apiKey, modelCandidates, sequenceDurationSec
+                rawSrt, currentPersona, storyContextValue, 'English', apiKey, modelCandidates, timelineCeilingSec
             );
             const refinedSrtRaw = (typeof step2Result === 'string') ? step2Result : step2Result.srt;
             const rawStep2Segments = (step2Result && Array.isArray(step2Result.segments))
@@ -5809,17 +5640,18 @@ ${JSON.stringify(condensedScript)}`;
                         startSec: startMs / 1000,
                         endSec: endMs / 1000,
                         timecode: `${msToTimeStr(startMs)} --> ${msToTimeStr(endMs)}`,
+                        visualAction: c.text,
                         text: c.text,
                         viText: ''
                     };
                 });
 
-            // Khóa cứng tuyệt đối mọi câu phụ đề không bao giờ vượt quá sequenceDurationSec
-            const step2Segments = clampSegmentsToSequenceDuration(rawStep2Segments, sequenceDurationSec);
+            // Bảo vệ mốc gốc (Strict Anchor Preservation): chỉ kẹp riêng câu ngoại lai vượt quá timelineCeilingSec
+            const step2Segments = clampSegmentsToSequenceDuration(rawStep2Segments, timelineCeilingSec);
             const refinedSrt = buildApprovedSrtFromSegments(step2Segments);
 
             ProgressTracker.completeStage('step2', `Bước 2 (${step2Segments.length} câu)`);
-            addLog(`✅ Hoàn tất Bước 2: Đã biên tập ${step2Segments.length} câu Tiếng Anh (kèm bản dịch Tiếng Việt tham khảo cho Tab Duyệt, khóa chặt trong ${formatSecondsToMMSS(sequenceDurationSec)}).`, "success");
+            addLog(`✅ Hoàn tất Bước 2: Đã biên tập ${step2Segments.length} câu Tiếng Anh (khóa neo Hình-Tiếng 1-1 + bản dịch VI tham khảo, giữ nguyên mốc gốc trong ${formatSecondsToMMSS(timelineCeilingSec)}).`, "success");
 
             // ----------------------------------------------------
             // CHẶNG 5: Bước 3 Tạo Chapters (Mốc chương)
@@ -5827,9 +5659,9 @@ ${JSON.stringify(condensedScript)}`;
             ProgressTracker.startStage('step3', 'Đang chạy: Bước 3 - Tạo Chapters (Mốc chương)...');
             addLog("📑 BƯỚC 3/3: Đang tạo danh sách Chapters (Mốc chương) từ kịch bản...", "step");
             const rawVideoChapters = await generateVideoChapters(
-                refinedSrt, storyContextValue, 'English', apiKey, modelCandidates, sequenceDurationSec
+                refinedSrt, storyContextValue, 'English', apiKey, modelCandidates, timelineCeilingSec
             );
-            const videoChapters = clampChaptersToSequenceDuration(rawVideoChapters, sequenceDurationSec);
+            const videoChapters = clampChaptersToSequenceDuration(rawVideoChapters, timelineCeilingSec);
             renderChaptersTab(videoChapters, effectiveTimelineInsertStartSec);
             ProgressTracker.completeStage('step3', videoChapters.length > 0 ? `Chapters (${videoChapters.length})` : 'Chapters (0)');
             if (videoChapters.length > 0) {
@@ -5847,6 +5679,7 @@ ${JSON.stringify(condensedScript)}`;
                     startSec: startMs / 1000,
                     endSec: endMs / 1000,
                     timecode: seg.timecode || `${msToTimeStr(startMs)} --> ${msToTimeStr(endMs)}`,
+                    visualAction: seg.visualAction || '',
                     text: seg.text,
                     viText: seg.viText || ''
                 };
