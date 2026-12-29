@@ -234,8 +234,8 @@
                             </div>
                         </div>
 
-                        <!-- Spacious Script Items List -->
-                        <div class="review-list-wrap" id="reviewListContainer"></div>
+                        <!-- Spacious Script Items List (kèm dòng 👁️ Hình ảnh tại MM:SS từ Bước 1) -->
+                        <div class="review-list-wrap" id="reviewListContainer" data-has-visual-anchor="true"></div>
 
                         <!-- Inline Warning Alert -->
                         <div class="review-modal-alert" id="reviewModalAlert" style="display: none;"></div>
@@ -497,15 +497,15 @@
                     <!-- CARD 3: Proxy & FFmpeg Chunking -->
                     <section class="ui-card">
                         <div class="ui-card-header">
-                            <span class="ui-card-title">⚡ Preset Proxy &amp; Phân đoạn FFmpeg</span>
-                            <span class="card-meta-badge">480x270 • 10fps • 90s</span>
+                            <span class="ui-card-title">⚡ Preset Proxy &amp; Đồng Hồ Toàn Cục FFmpeg</span>
+                            <span class="card-meta-badge">480x270 • CFR 5fps • 90s</span>
                         </div>
 
                         <label class="checkbox-group">
                             <input type="checkbox" id="enableFfmpeg" checked>
                             <div class="checkbox-label">
-                                <span class="title">Tối ưu hoá &amp; Chia phân đoạn 90s bằng FFmpeg (ai_fast_proxy)</span>
-                                <span class="desc">Nén nhanh 480x270 (10fps, yuv420p, bỏ audio), gộp đuôi &lt; 30s và tự động phục hồi phân đoạn tạm.</span>
+                                <span class="title">Đốt Global Timecode (CFR 5fps) &amp; Cắt phân đoạn 90s chuẩn xác</span>
+                                <span class="desc">Xuất toàn bộ Sequence từ 00:00:00 (ENCODE_ENTIRE), chuẩn hóa CFR 5fps đốt đồng hồ vàng HH:MM:SS 1 lần duy nhất và cắt accurate seek 90s (gộp đuôi &lt; 30s).</span>
                             </div>
                         </label>
                     </section>
