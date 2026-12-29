@@ -78,6 +78,9 @@
                         <span class="spinner" id="btnSpinner"></span>
                         <span id="btnText">⚡ Phân Tích Hành Vi, Tạo SRT &amp; Voice</span>
                     </button>
+                    <button type="button" id="btnLoadLastSession" class="btn-load-session" disabled title="Chưa có phiên nào được lưu">
+                        📂 Nạp phiên gần nhất
+                    </button>
                     <button type="button" id="btnReopenReviewModal" class="btn-reopen-review" style="display: none;">
                         📝 Mở Duyệt Kịch Bản
                     </button>
@@ -209,7 +212,8 @@
                                 <div class="review-stats-text">
                                     Đã chọn: <strong id="reviewSelectedCount">0 / 0</strong> câu
                                     <span class="review-stats-sep">|</span>
-                                    Ước tính: <strong id="reviewCharCount">0</strong> ký tự ElevenLabs
+                                    Tổng: <strong id="reviewCharCount">0</strong> ký tự
+                                    <span class="review-new-chars-wrap">(Cần sinh mới: <strong id="reviewNewCharCount">0</strong> ký tự)</span>
                                 </div>
                                 <span class="review-session-pill" id="reviewSessionPill">⏸️ Đang chờ duyệt</span>
                             </div>
@@ -395,6 +399,57 @@
                                         <span class="desc">Tăng độ rõ nét &amp; ấm áp của chất giọng gốc khi xuất Voiceover</span>
                                     </div>
                                 </label>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- CARD: HẬU KỲ ÂM THANH (MASTERING -15 LUFS & AUTO-DUCKING TRACK A1) -->
+                    <section class="ui-card post-audio-card" id="postAudioCard">
+                        <div class="ui-card-header">
+                            <span class="ui-card-title">🎚️ Hậu kỳ Âm thanh (Mastering &amp; Ducking)</span>
+                            <span class="card-meta-badge">YouTube -15 LUFS • Track A1</span>
+                        </div>
+
+                        <label class="checkbox-group">
+                            <input type="checkbox" id="enableVoiceMastering" checked>
+                            <div class="checkbox-label">
+                                <span class="title">✨ Bật Mastering giọng đọc chuẩn YouTube (-15 LUFS)</span>
+                                <span class="desc">Chạy chuỗi lọc FFmpeg đơn tuyến (Highpass 80Hz, EQ ấm 220Hz, Compressor, Limiter, Loudnorm -15 LUFS → 48kHz Stereo PCM).</span>
+                            </div>
+                        </label>
+
+                        <div class="ducking-settings-box">
+                            <label class="checkbox-group">
+                                <input type="checkbox" id="enableAutoDucking" checked>
+                                <div class="checkbox-label">
+                                    <span class="title">🔉 Tự động hạ tiếng nền Track A1 khi có Voice (Auto-Ducking)</span>
+                                    <span class="desc">Gộp các câu gần nhau và tự động chấm Keyframe hạ Volume trên Track A1, trả lại âm lượng gốc khi hết câu.</span>
+                                </div>
+                            </label>
+
+                            <div class="responsive-two-col duck-controls-grid" id="duckControlsGrid">
+                                <div class="slider-row">
+                                    <div class="slider-label-row">
+                                        <label for="duckAmountDb">Mức hạ nền (dB)</label>
+                                        <span class="slider-val" id="duckAmountDbVal">-14 dB</span>
+                                    </div>
+                                    <input type="range" id="duckAmountDb" min="-24" max="-4" step="1" value="-14">
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="duckFadeSec">
+                                        <span>Thời gian chuyển mượt (Fade)</span>
+                                        <span class="optional-tag">giây</span>
+                                    </label>
+                                    <input type="number" id="duckFadeSec" min="0.05" max="2.00" step="0.05" value="0.30">
+                                </div>
+                            </div>
+
+                            <div class="duck-reapply-row">
+                                <button type="button" class="btn-secondary btn-reapply-ducking" id="btnReapplyAutoDucking" title="Áp dụng ngay mức hạ nền dB và Fade hiện tại lên Track A1 của phiên này mà không cần ghép lại WAV">
+                                    🔉 Áp dụng lại Auto-Ducking A1
+                                </button>
+                                <span class="duck-reapply-hint" id="duckReapplyHint">Dùng mốc Voice của phiên hiện tại — đổi dB và áp dụng ngay không cần chạy lại WAV.</span>
                             </div>
                         </div>
                     </section>
