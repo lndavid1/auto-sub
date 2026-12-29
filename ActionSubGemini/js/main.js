@@ -6011,7 +6011,6 @@ ${JSON.stringify(condensedScript)}`;
                 const prevText = i > 0 ? cleanTexts[i - 1] : '';
                 const nextText = i < totalLines - 1 ? cleanTexts[i + 1] : '';
                 const currentHash = computeLineAudioHash(lineText, voiceId, modelId, voiceSettings);
-                const cachedPath = seg.cachedMp3Path || path.join(ttsCacheDir, `line_${seg.id}.mp3`);
 
                 // Smart Hash Cache: khớp 100% hash và tồn tại file trên ổ đĩa -> bỏ qua API (0 credit!)
                 if (seg.cachedMp3Path && fs.existsSync(seg.cachedMp3Path) && fs.statSync(seg.cachedMp3Path).size >= 256 && seg.audioHash === currentHash) {
@@ -6650,20 +6649,9 @@ ${JSON.stringify(condensedScript)}`;
         const useFfmpeg = enableFfmpegCheckbox.checked;
         const primaryModel = resolvePrimaryModel(modelNameInput ? modelNameInput.value : 'gemini-3.8-flash');
 
-        const shouldAutoInsert = autoInsertTimeline ? autoInsertTimeline.checked : true;
-        const currentInsertMode = insertMode ? insertMode.value : 'caption_track';
-        const styleOptions = {
-            font: (subFont ? subFont.value.trim() : '') || 'Arial-BoldMT',
-            size: parseInt(subSize ? subSize.value : '65') || 65,
-            color: (subColor ? subColor.value : '#FFFFFF') || '#FFFFFF',
-            strokeColor: (subStrokeColor ? subStrokeColor.value : '#000000') || '#000000',
-            strokeWidth: parseInt(subStrokeWidth ? subStrokeWidth.value : '8') || 8,
-            posY: parseInt(subPosY ? subPosY.value : '85') || 85,
-            maxChars: parseInt(maxCharsPerLine ? maxCharsPerLine.value : '42') || 42
-        };
-
         saveSettings();
         stopVoicePreview();
+        stopLineAudioPreview();
         setProcessingState(true, "Đang xử lý...");
         clearLog();
         ProgressTracker.reset();
