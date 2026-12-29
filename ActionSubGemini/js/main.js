@@ -1,12 +1,12 @@
 /**
  * main.js - ActionSubGemini CEP Extension Logic
- * Kiến trúc Tinh gọn 2 Bước AI (Streamlined Two-Pass AI Architecture):
- * - Bước 1: Nén trực tiếp các file video clip bằng FFmpeg (480x270, 10fps, No Audio)
- *           -> Tách phân đoạn 90s (gộp đuôi ngắn < 30s vào đoạn kế cuối, chuẩn yuv420p)
- *           -> Gửi song song lên gemini-3.8-flash quan sát trung thực hành động kèm mốc thời gian.
- * - Bước 2: Storyline Unifier (Khoá cứng 100% ID & Timestamp gốc qua JSON)
- *           -> Biên tập câu chữ mượt mà, thống nhất tên gọi dụng cụ và liên kết mạch lạc từ đầu đến cuối
- *           -> Xuất file .SRT mới (kèm timestamp chống cache) & chèn thẳng lên Timeline.
+ * Kiến trúc Đồng Bộ Hình-Tiếng Tuyệt Đối (Global Timecode Burn-in & Strict Anchor Lock):
+ * - Bước 0: Xuất Proxy toàn bộ Sequence từ 00:00:00 (ENCODE_ENTIRE / workAreaType = 0) -> Chuẩn hóa 1 lần duy nhất
+ *           sang proxy_stamped.mp4 (CFR 5fps + đốt Đồng Hồ Toàn Cục HH:MM:SS màu vàng lên khung hình).
+ * - Bước 1: Cắt phân đoạn chuẩn xác bằng accurate seek (chunkStartSec = i * chunkLenSec) từ proxy_stamped.mp4
+ *           -> Ép Gemini đọc thẳng Đồng Hồ Toàn Cục, bảo vệ mốc gốc (Strict Anchor Preservation, không co giãn/trải đều).
+ * - Bước 2: Storyline Unifier (Khóa cứng 100% ID, Timestamp gốc & STRICT VISUAL ANCHOR LOCK 1-1 theo visual_action)
+ *           -> Hiển thị chú thích cảnh gốc ngay trên Tab Duyệt, xuất .SRT + Chapters + Voiceover WAV PCM 48kHz.
  */
 
 (function () {
@@ -1560,7 +1560,7 @@ GUIDELINES:
                 if (code === 0) {
                     resolve();
                 } else {
-                    reject(new Error(`Lệnh FFmpeg thất bại (code ${code}): ${stderrData.slice(-300)}`));
+                    reject(new Error(`Lệnh FFmpeg thất bại (code ${code}): ${stderrData.slice(-600)}`));
                 }
             });
         });
@@ -1877,16 +1877,55 @@ GUIDELINES:
     }
 
     // ==========================================
-    // BƯỚC 1B: CẮT PHÂN ĐOẠN 90 GIÂY (GỘP ĐUÔI NGẮN < 30S + ĐỐT ĐỒNG HỒ TIMECODE)
+    // BƯỚC 1B: CHUẨN HÓA PROXY 1 LẦN DUY NHẤT (GLOBAL TIMECODE BURN-IN CFR 5FPS) & CẮT PHÂN ĐOẠN CHUẨN XÁC
     // ==========================================
-    let drawtextUnavailableWarned = false;
-    let drawtextSupportedCache = null; // null = chưa thử, true/false
+    function resolveExtensionPresetPath() {
+        try {
+            let extRoot = csInterface.getSystemPath(SystemPath.EXTENSION) || '';
+            extRoot = extRoot.replace(/^file:\/\//i, '');
+            if (/^\/[A-Za-z]:/.test(extRoot)) {
+                extRoot = extRoot.slice(1);
+            }
+            if (!extRoot) return '';
+            return path.normalize(path.join(extRoot, 'presets', 'ai_fast_proxy.epr'));
+        } catch (e) {
+            return '';
+        }
+    }
 
-    function buildChunkVideoFilter(withTimecodeBurnIn) {
-        const baseFilter = 'setpts=PTS-STARTPTS,scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2,fps=10';
-        if (!withTimecodeBurnIn) return baseFilter;
-        // Cú pháp drawtext chuẩn Windows (truyền mảng args qua spawn) đốt đồng hồ cục bộ MM:SS vào góc trên trái
-        return `${baseFilter},drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='%{pts\\:gmtime\\:0\\:%M\\\\\\:%S}':x=8:y=8:fontsize=24:fontcolor=yellow:box=1:boxcolor=black@0.85`;
+    async function tryExportPremiereDirectProxy(tempFilesTracker) {
+        const presetPath = resolveExtensionPresetPath();
+        if (!presetPath || !fs.existsSync(presetPath)) {
+            return { success: false, error: `Không tìm thấy preset EPR tại: ${presetPath || '(rỗng)'}` };
+        }
+
+        const tempDir = getSafeWorkDir();
+        const uniqueSuffix = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+        const rawProxyPath = path.join(tempDir, `premiere_entire_proxy_${uniqueSuffix}.mp4`);
+        tempFilesTracker.push(rawProxyPath);
+
+        const escapedOut = rawProxyPath.replace(/\\/g, '\\\\');
+        const escapedPreset = presetPath.replace(/\\/g, '\\\\');
+
+        try {
+            const res = await callExtendScript(`exportSequenceProxyDirect("${escapedOut}", "${escapedPreset}")`);
+            if (res && res.success && res.outputPath && fs.existsSync(res.outputPath) && fs.statSync(res.outputPath).size >= 1024) {
+                if (res.outputPath !== rawProxyPath) {
+                    tempFilesTracker.push(res.outputPath);
+                }
+                return {
+                    success: true,
+                    proxyPath: res.outputPath,
+                    workAreaType: res.workAreaType,
+                    firstClipStartSec: Number(res.firstClipStartSec) || 0,
+                    sequenceDurationSec: Number(res.sequenceDurationSec) || 0,
+                    sequenceEndSec: Number(res.sequenceEndSec) || 0
+                };
+            }
+            return { success: false, error: (res && res.error) ? res.error : 'Premiere không trả về file Proxy hợp lệ.' };
+        } catch (err) {
+            return { success: false, error: err.message || String(err) };
+        }
     }
 
     async function trimProxyVideoToDuration(sourceVideoPath, targetDurationSec, tempFilesTracker) {
@@ -1894,7 +1933,6 @@ GUIDELINES:
         const trimmedPath = path.join(tempDir, `trimmed_proxy_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.mp4`);
         tempFilesTracker.push(trimmedPath);
 
-        // Thử stream copy cực nhanh trước, nếu lỗi thì re-encode chuẩn yuv420p
         try {
             await runFfmpegCommand([
                 '-y',
@@ -1910,17 +1948,19 @@ GUIDELINES:
             }
         } catch (eCopy) {}
 
-        await runFfmpegWithEncoder((useNvenc) => {
-            const args = [
-                '-y',
-                '-i', sourceVideoPath,
-                '-t', Number(targetDurationSec).toFixed(3),
-                '-vf', buildChunkVideoFilter(false)
-            ];
-            args.push(...getEncoderParams(useNvenc));
-            args.push('-pix_fmt', 'yuv420p', '-g', '20', '-avoid_negative_ts', 'make_zero', '-an', '-movflags', '+faststart', trimmedPath);
-            return args;
-        });
+        await runFfmpegCommand([
+            '-y',
+            '-i', sourceVideoPath,
+            '-t', Number(targetDurationSec).toFixed(3),
+            '-vf', 'scale=480:270',
+            '-c:v', 'libx264',
+            '-preset', 'ultrafast',
+            '-crf', '28',
+            '-pix_fmt', 'yuv420p',
+            '-an',
+            '-movflags', '+faststart',
+            trimmedPath
+        ]);
 
         if (!fs.existsSync(trimmedPath) || fs.statSync(trimmedPath).size < 1024) {
             return sourceVideoPath;
@@ -1928,129 +1968,165 @@ GUIDELINES:
         return trimmedPath;
     }
 
-    async function extractSingleChunkVideo(masterVideoPath, startSec, durationSec, chunkPath) {
-        const runExtract = async (useClockOverlay) => {
-            await runFfmpegWithEncoder((useNvenc) => {
-                const args = [
-                    '-y',
-                    '-ss', Number(startSec || 0).toFixed(3),
-                    '-t', Number(durationSec || 90).toFixed(3),
-                    '-i', masterVideoPath,
-                    '-vf', buildChunkVideoFilter(useClockOverlay)
-                ];
-                args.push(...getEncoderParams(useNvenc));
-                args.push('-pix_fmt', 'yuv420p', '-g', '20', '-avoid_negative_ts', 'make_zero', '-an', '-movflags', '+faststart', chunkPath);
-                return args;
-            });
+    /**
+     * Bước chuẩn hóa Proxy 1 lần duy nhất (prepareGlobalStampedProxy):
+     * - Chuẩn hóa tốc độ khung hình cố định CFR 5fps (-r 5 -fps_mode cfr / fallback -vsync cfr cho FFmpeg cũ) để xóa sổ lỗi trôi VFR.
+     * - Đốt trực tiếp Đồng Hồ Toàn Cục (HH:MM:SS) của cả video lên góc trên trái bằng drawtext.
+     * - BẮT BUỘC in log rõ ràng (xanh khi thành công, đỏ kèm stderr FFmpeg trước khi fallback).
+     */
+    async function prepareGlobalStampedProxy(sourceProxyPath, tempFilesTracker) {
+        const tempDir = getSafeWorkDir();
+        const uniqueSuffix = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+        const stampedPath = path.join(tempDir, `proxy_stamped_${uniqueSuffix}.mp4`);
+        tempFilesTracker.push(stampedPath);
+
+        const globalDrawtextVf = "scale=480:270,drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='%{pts\\:hms}':x=8:y=8:fontsize=26:fontcolor=yellow:box=1:boxcolor=black@0.9";
+        const fallbackPlainVf = "scale=480:270";
+
+        const buildArgs = (useDrawtext, useLegacyVsync) => {
+            const args = [
+                '-y',
+                '-i', sourceProxyPath,
+                '-r', '5'
+            ];
+            if (useLegacyVsync) {
+                args.push('-vsync', 'cfr');
+            } else {
+                args.push('-fps_mode', 'cfr');
+            }
+            args.push(
+                '-vf', useDrawtext ? globalDrawtextVf : fallbackPlainVf,
+                '-c:v', 'libx264',
+                '-preset', 'ultrafast',
+                '-crf', '28',
+                '-pix_fmt', 'yuv420p',
+                '-g', '10',
+                '-an',
+                '-movflags', '+faststart',
+                stampedPath
+            );
+            return args;
         };
 
-        if (drawtextSupportedCache !== false) {
+        const runCfrCommand = async (useDrawtext) => {
             try {
-                await runExtract(true);
-                drawtextSupportedCache = true;
-                return;
-            } catch (drawErr) {
-                drawtextSupportedCache = false;
-                if (!drawtextUnavailableWarned) {
-                    drawtextUnavailableWarned = true;
-                    addLog(`⚠️ FFmpeg không hỗ trợ drawtext/font Arial (${String(drawErr.message || drawErr).slice(0, 120)}). Tự động fallback cắt phân đoạn không đốt đồng hồ để tiếp tục an toàn.`, "warning");
+                await runFfmpegCommand(buildArgs(useDrawtext, false));
+            } catch (errPrimary) {
+                const msg = String((errPrimary && errPrimary.message) || errPrimary);
+                if (/unrecognized option.*fps_mode|option not found/i.test(msg)) {
+                    await runFfmpegCommand(buildArgs(useDrawtext, true));
+                } else {
+                    throw errPrimary;
                 }
             }
-        }
+        };
 
-        await runExtract(false);
+        try {
+            addLog("🕒 Đang chuẩn hóa Proxy 1 lần duy nhất (CFR 5fps + đốt Đồng Hồ Toàn Cục HH:MM:SS màu vàng)...", "info");
+            await runCfrCommand(true);
+
+            if (!fs.existsSync(stampedPath) || fs.statSync(stampedPath).size < 1024) {
+                throw new Error("File proxy_stamped.mp4 tạo ra rỗng hoặc dưới 1KB.");
+            }
+
+            const stampedSize = fs.statSync(stampedPath).size;
+            addLog(`✅ Đã đốt đồng hồ Global Timecode (CFR 5fps) lên Proxy (${formatBytes(stampedSize)})`, "success");
+            return { stampedPath, hasGlobalTimecodeOverlay: true };
+        } catch (drawErr) {
+            const stderrDetail = String((drawErr && drawErr.message) || drawErr).trim();
+            addLog(`❌ CẢNH BÁO LỖI FFMPEG DRAWTEXT: Không thể đốt đồng hồ Global Timecode! Chi tiết stderr: ${stderrDetail}`, "error");
+            addLog("⚠️ Đang chuyển sang fallback tạo proxy_stamped.mp4 (CFR 5fps, không có drawtext)...", "warning");
+
+            await runCfrCommand(false);
+            if (!fs.existsSync(stampedPath) || fs.statSync(stampedPath).size < 1024) {
+                throw new Error("Không thể chuẩn hóa proxy_stamped.mp4 kể cả khi fallback không drawtext.");
+            }
+            return { stampedPath, hasGlobalTimecodeOverlay: false };
+        }
     }
 
-    async function segmentVideoIntoChunks(masterVideoPath, totalDuration, chunkDuration = 90, tempFilesTracker) {
+    async function extractChunkFromStampedProxy(stampedProxyPath, chunkStartSec, chunkDurationSec, chunkPath) {
+        const args = [
+            '-y',
+            '-ss', Number(chunkStartSec || 0).toFixed(3),
+            '-i', stampedProxyPath,
+            '-t', Number(chunkDurationSec || 90).toFixed(3),
+            '-c:v', 'libx264',
+            '-preset', 'ultrafast',
+            '-crf', '28',
+            '-pix_fmt', 'yuv420p',
+            '-an',
+            '-movflags', '+faststart',
+            chunkPath
+        ];
+        await runFfmpegCommand(args);
+    }
+
+    async function segmentStampedProxyIntoChunks(stampedProxyPath, totalDuration, chunkLenSec = 90, tempFilesTracker) {
         const tempDir = getSafeWorkDir();
         const uniqueSuffix = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-        const measuredMasterDur = await getActualVideoDurationSec(masterVideoPath);
+        const measuredMasterDur = await getActualVideoDurationSec(stampedProxyPath);
         const masterDurationSec = (measuredMasterDur && measuredMasterDur > 0) ? measuredMasterDur : totalDuration;
 
-        // Tính toán các khung cắt 90s; nếu phần đuôi còn lại < 30s thì gộp luôn vào đoạn kế cuối để tránh lỗi file rỗng < 1KB
+        // Cắt các phân đoạn theo mốc toán học chính xác chunkStartSec = i * chunkLenSec
+        // Gộp phần đuôi ngắn < 30s vào đoạn cuối để tránh chunk rỗng, TUYỆT ĐỐI KHÔNG cộng dồn từ ffprobe!
         const plannedWindows = [];
-        let cursorSec = 0;
         let idx = 0;
 
-        while (cursorSec < masterDurationSec - 0.1) {
-            const remaining = masterDurationSec - cursorSec;
-            if (remaining < chunkDuration + 30) {
-                plannedWindows.push({
-                    chunkIndex: idx,
-                    planStartSec: cursorSec,
-                    planDurationSec: remaining
-                });
-                cursorSec = masterDurationSec;
-            } else {
-                plannedWindows.push({
-                    chunkIndex: idx,
-                    planStartSec: cursorSec,
-                    planDurationSec: chunkDuration
-                });
-                cursorSec += chunkDuration;
-            }
+        while (idx * chunkLenSec < masterDurationSec - 0.1) {
+            const chunkStartSec = idx * chunkLenSec;
+            const remaining = masterDurationSec - chunkStartSec;
+            const chunkDurationSec = (remaining < chunkLenSec + 30) ? remaining : chunkLenSec;
+            const chunkEndSec = Math.min(masterDurationSec, chunkStartSec + chunkDurationSec);
+
+            plannedWindows.push({
+                chunkIndex: idx,
+                chunkStartSec: chunkStartSec,
+                chunkEndSec: chunkEndSec,
+                chunkDurationSec: chunkDurationSec,
+                chunkLenSec: chunkLenSec
+            });
+
+            if (chunkEndSec >= masterDurationSec - 0.1) break;
             idx++;
         }
 
-        addLog(`Đang tách video (${formatSecondsToMMSS(masterDurationSec)}) thành ${plannedWindows.length} phân đoạn chuẩn yuv420p + đốt đồng hồ Timecode (gộp đuôi < 30s)...`, "info");
+        addLog(`✂️ Đang cắt ${plannedWindows.length} phân đoạn accurate seek từ proxy_stamped.mp4 (${formatSecondsToMMSS(masterDurationSec)}, mỗi đoạn ${chunkLenSec}s, giữ nguyên Đồng Hồ Toàn Cục)...`, "info");
         setProgress(20, true);
 
-        const rawChunkFiles = [];
+        const chunkItems = [];
 
         for (let i = 0; i < plannedWindows.length; i++) {
             const win = plannedWindows[i];
-            const chunkPath = path.join(tempDir, `actionsub_chunk_${String(i).padStart(3, '0')}_${uniqueSuffix}.mp4`);
+            const chunkPath = path.join(tempDir, `chunk_${i}_${uniqueSuffix}.mp4`);
             tempFilesTracker.push(chunkPath);
 
-            await extractSingleChunkVideo(masterVideoPath, win.planStartSec, win.planDurationSec, chunkPath);
+            await extractChunkFromStampedProxy(stampedProxyPath, win.chunkStartSec, win.chunkDurationSec, chunkPath);
 
-            if (fs.existsSync(chunkPath) && fs.statSync(chunkPath).size >= 1024) {
-                rawChunkFiles.push({
-                    chunkIndex: i,
-                    chunkPath: chunkPath,
-                    planStartSec: win.planStartSec,
-                    planDurationSec: win.planDurationSec
-                });
-            } else {
-                throw new Error(`Phân đoạn chunk ${i + 1}/${plannedWindows.length} tạo ra không hợp lệ hoặc dưới 1KB.`);
+            if (!fs.existsSync(chunkPath) || fs.statSync(chunkPath).size < 1024) {
+                throw new Error(`Phân đoạn chunk_${i} (${i + 1}/${plannedWindows.length}) tạo ra không hợp lệ hoặc dưới 1KB.`);
             }
-        }
-
-        // BẮT BUỘC đo realDurationSec của TỪNG file chunk bằng ffprobe và tính bảng offset cộng dồn chuẩn xác
-        const chunkRealDurations = [];
-        const chunkOffsets = [];
-        const chunkItems = [];
-
-        for (let i = 0; i < rawChunkFiles.length; i++) {
-            const item = rawChunkFiles[i];
-            let realDurationSec = await getActualVideoDurationSec(item.chunkPath);
-            if (!realDurationSec || realDurationSec <= 0) {
-                realDurationSec = item.planDurationSec;
-            }
-            chunkRealDurations[i] = realDurationSec;
-            chunkOffsets[i] = (i === 0) ? 0 : (chunkOffsets[i - 1] + chunkRealDurations[i - 1]);
 
             chunkItems.push({
                 chunkIndex: i,
-                chunkPath: item.chunkPath,
-                planStartSec: item.planStartSec,
-                planDurationSec: item.planDurationSec,
-                startSec: chunkOffsets[i],
-                durationSec: chunkRealDurations[i],
-                actualDurationSec: chunkRealDurations[i],
-                realDurationSec: chunkRealDurations[i],
-                offsetSec: chunkOffsets[i]
+                chunkPath: chunkPath,
+                chunkStartSec: win.chunkStartSec,
+                chunkEndSec: win.chunkEndSec,
+                chunkDurationSec: win.chunkDurationSec,
+                chunkLenSec: win.chunkLenSec,
+                startSec: win.chunkStartSec,
+                durationSec: win.chunkDurationSec
             });
 
-            addLog(`📏 Phân đoạn ${i + 1}/${rawChunkFiles.length}: offset ${formatSecondsToMMSS(chunkOffsets[i])} → ${formatSecondsToMMSS(chunkOffsets[i] + chunkRealDurations[i])} (thực tế ${chunkRealDurations[i].toFixed(1)}s)`, "dim");
+            addLog(`📏 Phân đoạn ${i + 1}/${plannedWindows.length}: khung giờ toàn cục ${formatSecondsToMMSS(win.chunkStartSec)} → ${formatSecondsToMMSS(win.chunkEndSec)} (${win.chunkDurationSec.toFixed(1)}s)`, "dim");
         }
 
         return chunkItems;
     }
 
     /**
-     * Nén lại định dạng dự phòng (480x270, 10fps, yuv420p) nếu Google File API báo lỗi giải mã (Code 13) hoặc file chunk bị thiếu
+     * Nén lại định dạng dự phòng trực tiếp từ proxy_stamped.mp4 nếu Google File API báo lỗi giải mã (Code 13) hoặc file chunk bị thiếu
      */
     async function reencodeFallbackVideo(sourcePath, startSec, durationSec, tempFilesTracker) {
         const tempDir = getSafeWorkDir();
@@ -2058,44 +2134,21 @@ GUIDELINES:
         tempFilesTracker.push(fallbackPath);
 
         const args = ['-y'];
-        if (startSec !== undefined && startSec > 0) args.push('-ss', String(startSec));
-        if (durationSec !== undefined && durationSec > 0) args.push('-t', String(durationSec));
+        if (startSec !== undefined && startSec > 0) args.push('-ss', Number(startSec).toFixed(3));
+        args.push('-i', sourcePath);
+        if (durationSec !== undefined && durationSec > 0) args.push('-t', Number(durationSec).toFixed(3));
         args.push(
-            '-i', sourcePath,
-            '-vf', buildChunkVideoFilter(drawtextSupportedCache !== false),
             '-c:v', 'libx264',
             '-preset', 'veryfast',
             '-crf', '26',
             '-pix_fmt', 'yuv420p',
-            '-g', '20',
-            '-avoid_negative_ts', 'make_zero',
+            '-g', '10',
             '-an',
             '-movflags', '+faststart',
             fallbackPath
         );
 
-        try {
-            await runFfmpegCommand(args);
-        } catch (errFb) {
-            // Fallback không có drawtext nếu gặp lỗi filter
-            const plainArgs = ['-y'];
-            if (startSec !== undefined && startSec > 0) plainArgs.push('-ss', String(startSec));
-            if (durationSec !== undefined && durationSec > 0) plainArgs.push('-t', String(durationSec));
-            plainArgs.push(
-                '-i', sourcePath,
-                '-vf', buildChunkVideoFilter(false),
-                '-c:v', 'libx264',
-                '-preset', 'veryfast',
-                '-crf', '26',
-                '-pix_fmt', 'yuv420p',
-                '-g', '20',
-                '-avoid_negative_ts', 'make_zero',
-                '-an',
-                '-movflags', '+faststart',
-                fallbackPath
-            );
-            await runFfmpegCommand(plainArgs);
-        }
+        await runFfmpegCommand(args);
 
         if (!fs.existsSync(fallbackPath) || fs.statSync(fallbackPath).size < 1024) {
             throw new Error("File nén dự phòng không hợp lệ hoặc dưới 1KB.");
@@ -2935,25 +2988,33 @@ GUIDELINES:
     }
 
     // ==========================================
-    // BƯỚC 1C: GỬI PHÂN ĐOẠN LÊN GEMINI QUAN SÁT TRUNG THỰC HÀNH ĐỘNG
+    // BƯỚC 1C: GỬI PHÂN ĐOẠN LÊN GEMINI ĐỌC THẲNG ĐỒNG HỒ TOÀN CỤC (GLOBAL TIMECODE)
     // ==========================================
-    async function generateChunkContent(fileUri, apiKey, systemInstruction, language, modelName, durationSec, chunkIdx = 0, totalChunks = 1, storyContext = '') {
+    async function generateChunkContent(fileUri, apiKey, systemInstruction, language, modelName, chunkStartSec, chunkEndSec, chunkIdx = 0, totalChunks = 1, storyContext = '') {
         const cleanModel = resolvePrimaryModel(modelName);
         const generateUrl = `https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent?key=${apiKey}`;
-        const realDur = Math.max(0.5, Number(durationSec) || 0);
-        const formattedDuration = formatSecondsToMMSS(realDur);
+        const safeStartSec = Math.max(0, Number(chunkStartSec) || 0);
+        const safeEndSec = Math.max(safeStartSec + 0.5, Number(chunkEndSec) || (safeStartSec + 1.0));
+        const chunkDurSec = safeEndSec - safeStartSec;
+        const startMMSS = formatSecondsToMMSS(safeStartSec);
+        const endMMSS = formatSecondsToMMSS(safeEndSec);
+        const startHMS = msToTimeStr(Math.round(safeStartSec * 1000));
+        const endHMS = msToTimeStr(Math.round(safeEndSec * 1000));
         const currentPersona = personaModeSelect ? personaModeSelect.value : 'standard';
 
         const contextInfo = (storyContext && storyContext.trim().length > 0)
             ? `\nChủ đề của video: ${storyContext.trim()}.`
             : '';
 
-        const strictClockHeader =
-`Đoạn video này dài CHÍNH XÁC ${realDur.toFixed(1)} giây (từ 00:00 đến ${formattedDuration}).
-Góc trên bên trái khung hình có hiển thị đồng hồ Timecode chạy theo thời gian thực dạng MM:SS (ví dụ 00:15 nghĩa là 0 giờ 00 phút 15 giây -> ghi SRT là 00:00:15,000; 01:12 nghĩa là 0 giờ 01 phút 12 giây -> ghi SRT là 00:01:12,000). Hãy ĐỌC TRỰC TIẾP đồng hồ MM:SS đó để ghi mốc thời gian chính xác cho từng hành động. TUYỆT ĐỐI KHÔNG tạo bất kỳ mốc thời gian nào lớn hơn 00:${formattedDuration},000!`;
+        const strictGlobalClockHeader =
+`QUY TẮC ĐỌC ĐỒNG HỒ TOÀN CỤC (GLOBAL TIMECODE — BẮT BUỘC TUYỆT ĐỐI):
+1. Đoạn video này thuộc khung giờ từ ${startMMSS} đến ${endMMSS} của video gốc (từ giây ${Math.round(safeStartSec)} đến giây ${Math.round(safeEndSec)}, tương ứng SRT từ ${startHMS} đến ${endHMS}).
+2. Góc trên bên trái màn hình có hộp đồng hồ màu vàng hiển thị chính xác thời gian thực (HH:MM:SS). Hãy ĐỌC TRỰC TIẾP giờ trên hộp đồng hồ màu vàng đó làm mốc start và end cho từng hành động (tính theo giây toàn cục của video, từ ${Math.round(safeStartSec)} đến ${Math.round(safeEndSec)} — ghi chuẩn SRT HH:MM:SS,mmm --> HH:MM:SS,mmm, ví dụ đồng hồ vàng hiện 00:01:15 thì ghi 00:01:15,000).
+3. Ghi mốc start ngay khoảnh khắc vật thể/hành động MỚI BẮT ĐẦU xuất hiện trên khung hình (KHÔNG ghi mốc lúc hành động đã làm xong).
+4. TUYỆT ĐỐI KHÔNG reset đồng hồ về 00:00:00 đối với các phân đoạn sau, và KHÔNG tạo bất kỳ mốc nào ngoài khoảng [${startHMS} → ${endHMS}].`;
 
-        const chunkPositionInfo = `\n${strictClockHeader}\nĐây là Phân đoạn ${chunkIdx + 1}/${totalChunks} của video.${contextInfo}
-Hãy quan sát trung thực toàn bộ các hành động, thao tác tay và dụng cụ diễn ra trên khung hình từ giây 00:00 đến ${formattedDuration} và tạo phụ đề .srt chuẩn xác với mốc thời gian của từng hành động (mọi timestamp bắt buộc nằm trong khoảng 00:00:00,000 đến 00:${formattedDuration},000).`;
+        const chunkPositionInfo = `\n${strictGlobalClockHeader}\nĐây là Phân đoạn ${chunkIdx + 1}/${totalChunks} của video.${contextInfo}
+Hãy quan sát trung thực toàn bộ các hành động, vật thể mới xuất hiện, thao tác tay và dụng cụ diễn ra trên khung hình từ ${startMMSS} đến ${endMMSS} và tạo phụ đề .srt chuẩn xác với mốc thời gian đọc trực tiếp từ hộp đồng hồ màu vàng góc trên trái.`;
 
         let effectiveSystemInstruction = systemInstruction;
         if (currentPersona === 'us_senior_diy' && !effectiveSystemInstruction.includes('ROLE & TARGET AUDIENCE:')) {
@@ -2965,9 +3026,11 @@ Hãy quan sát trung thực toàn bộ các hành động, thao tác tay và d�
             : language;
 
         const userPromptText =
-`${strictClockHeader}
+`${strictGlobalClockHeader}
 
-Watch all physical actions, tool operations, and practical steps in this ${realDur.toFixed(1)}-second video clip (00:00 to ${formattedDuration}) and generate an accurate SubRip (.srt) subtitle file in ${targetLangDisplay}.${chunkPositionInfo}
+Watch all physical actions, newly appearing objects, tool operations, and practical steps in this clip covering global video range ${startMMSS} to ${endMMSS} (${chunkDurSec.toFixed(1)}s, SRT range ${startHMS} to ${endHMS}).
+Read the yellow HH:MM:SS Global Timecode box in the top-left corner directly for every start and end timestamp, marking 'start' at the exact moment each object or action FIRST appears on screen (not after it finishes).
+Generate an accurate SubRip (.srt) subtitle file in ${targetLangDisplay}.
 Output ONLY the raw .srt content without any markdown code blocks.`;
 
         const requestBody = JSON.stringify({
@@ -3046,7 +3109,7 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
      * Gọi Gemini cho từng phân đoạn: Tự động chuyển sang các model khác trong danh sách
      * BẤT KỂ LÝ DO GÌ khiến model hiện tại không hoạt động (404, 400, 403, 429, 500, 503, rỗng, lỗi mạng...)
      */
-    async function generateChunkWithRetry(fileUri, apiKey, systemInstruction, language, modelCandidatesInput, durationSec, chunkIdx, totalChunks, storyContext = '') {
+    async function generateChunkWithRetry(fileUri, apiKey, systemInstruction, language, modelCandidatesInput, chunkStartSec, chunkEndSec, chunkIdx, totalChunks, storyContext = '') {
         const candidates = Array.isArray(modelCandidatesInput) && modelCandidatesInput.length > 0
             ? modelCandidatesInput
             : [resolvePrimaryModel(modelCandidatesInput)];
@@ -3077,7 +3140,7 @@ Output ONLY the raw .srt content without any markdown code blocks.`;
                 }
                 addLog(`[Phân đoạn ${chunkIdx + 1}/${totalChunks}] Đang phân tích hành động với model "${currentModel}" (Lần ${attempt + 1}/${maxAttempts})...`, "info");
                 const resultSrt = await generateChunkContent(
-                    fileUri, apiKey, systemInstruction, language, currentModel, durationSec, chunkIdx, totalChunks, storyContext
+                    fileUri, apiKey, systemInstruction, language, currentModel, chunkStartSec, chunkEndSec, chunkIdx, totalChunks, storyContext
                 );
                 // Đưa model hoạt động tốt lên đầu danh sách để các phân đoạn khác dùng ngay
                 promoteWorkingModel(candidates, currentModel);
