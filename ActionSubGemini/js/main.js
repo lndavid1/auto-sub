@@ -5098,6 +5098,212 @@ ${JSON.stringify(condensedScript)}`;
         const remainingTight = evaluateReviewTimingHealth();
         if (touchedCount > 0) {
             addLog(`🛠️ Đã tự giãn mốc giờ cho ${touchedCount} câu bị dồn sát trong Tab Duyệt${remainingTight === 0 ? ' — 100% mốc giờ đã thông thoáng!' : ` (còn ${remainingTight} câu cần kiểm tra thêm).`}`, "success");
+            SessionStore.scheduleDebouncedSave();
+        }
+    }
+
+    function stopLineAudioPreview() {
+        if (currentLineAudio) {
+            try {
+                currentLineAudio.pause();
+                currentLineAudio.currentTime = 0;
+            } catch (e) {}
+            currentLineAudio = null;
+        }
+        if (currentPlayingLineBtn) {
+            currentPlayingLineBtn.classList.remove('playing');
+            currentPlayingLineBtn.textContent = '🔊 Nghe thử';
+            currentPlayingLineBtn = null;
+        }
+    }
+
+    function playLineAudio(item, playBtn) {
+        if (!item || !item.cachedMp3Path || !fs || !fs.existsSync(item.cachedMp3Path)) {
+            addLog(`⚠️ Câu #${item ? item.id : '?'} chưa có file Voice cache. Hãy bấm "🔄 Sinh lại câu này".`, "warning");
+            return;
+        }
+
+        if (currentPlayingLineBtn === playBtn && currentLineAudio) {
+            stopLineAudioPreview();
+            return;
+        }
+
+        stopVoicePreview();
+        stopLineAudioPreview();
+
+        try {
+            const fileUrl = 'file:///' + item.cachedMp3Path.replace(/\\/g, '/') + '?t=' + Date.now();
+            const audio = new Audio(fileUrl);
+            currentLineAudio = audio;
+            currentPlayingLineBtn = playBtn;
+            if (playBtn) {
+                playBtn.classList.add('playing');
+                playBtn.textContent = '⏹️ Dừng';
+            }
+            audio.addEventListener('ended', stopLineAudioPreview);
+            audio.addEventListener('error', () => {
+                addLog(`❌ Không thể phát file Voice cache của câu #${item.id}.`, "error");
+                stopLineAudioPreview();
+            });
+            const p = audio.play();
+            if (p && typeof p.catch === 'function') {
+                p.catch((err) => {
+                    addLog(`❌ Lỗi phát nghe thử câu #${item.id}: ${err.message || err}`, "error");
+                    stopLineAudioPreview();
+                });
+            }
+        } catch (err) {
+            addLog(`❌ Không thể phát audio câu #${item.id}: ${err.message}`, "error");
+            stopLineAudioPreview();
+        }
+    }
+
+    function updateSingleReviewCardCacheUI(cardEl, item) {
+        if (!cardEl || !item) return;
+        const state = getLineCacheState(item);
+        const badgeEl = cardEl.querySelector('.review-voice-badge');
+        const playBtn = cardEl.querySelector('.btn-play-line');
+
+        if (badgeEl) {
+            badgeEl.classList.remove('cached', 'stale');
+            if (state.status === 'cached') {
+                badgeEl.classList.add('cached');
+                badgeEl.textContent = '🟢 Đã có Voice';
+            } else if (state.status === 'stale') {
+                badgeEl.classList.add('stale');
+                badgeEl.textContent = '🟡 Đã sửa chữ (cần sinh lại)';
+            } else {
+                badgeEl.textContent = '';
+            }
+        }
+
+        if (playBtn) {
+            playBtn.disabled = !state.hasFile;
+            playBtn.classList.toggle('has-audio', state.hasFile);
+            if (!state.hasFile && currentPlayingLineBtn === playBtn) {
+                stopLineAudioPreview();
+            }
+        }
+    }
+
+    function refreshAllReviewCardCacheBadges() {
+        if (!activeReviewSession || !reviewListContainer) return;
+        activeReviewSession.items.forEach((item, idx) => {
+            const cardEl = reviewListContainer.querySelector(`.review-item[data-idx="${idx}"]`);
+            if (cardEl) {
+                updateSingleReviewCardCacheUI(cardEl, item);
+            }
+        });
+    }
+
+    async function regenerateSingleLine(item, idx, cardEl) {
+        if (!item || !cardEl) return;
+
+        const elevenApiKey = elevenApiKeyInput ? elevenApiKeyInput.value.trim() : '';
+        const voiceId = elevenVoiceIdSelect ? elevenVoiceIdSelect.value : '';
+        const modelId = (elevenModelIdSelect && elevenModelIdSelect.value) ? elevenModelIdSelect.value : 'eleven_v4';
+        const voiceSettings = getElevenVoiceSettings();
+
+        if (!elevenApiKey) {
+            showReviewModalAlert('⚠️ Chưa nhập ElevenLabs API Key! Hãy sang tab "🎙️ Giọng đọc" nhập API Key trước khi sinh lại câu này.');
+            addLog('⚠️ Chưa có ElevenLabs API Key để sinh lại câu lẻ.', 'warning');
+            return;
+        }
+        if (!voiceId) {
+            showReviewModalAlert('⚠️ Chưa chọn Giọng đọc ElevenLabs! Hãy sang tab "🎙️ Giọng đọc" bấm "🔗 Kiểm tra & Tải Giọng" và chọn 1 giọng.');
+            addLog('⚠️ Chưa chọn Giọng đọc ElevenLabs để sinh lại câu lẻ.', 'warning');
+            return;
+        }
+
+        // BẮT BUỘC chỉ lấy item.text (Tiếng Anh), tuyệt đối không dùng viText
+        const enText = String(item.text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!enText) {
+            showReviewModalAlert(`⚠️ Câu #${item.id} đang trống nội dung tiếng Anh!`);
+            return;
+        }
+
+        const regenBtn = cardEl.querySelector('.btn-regen-line');
+        const playBtn = cardEl.querySelector('.btn-play-line');
+        if (regenBtn && regenBtn.disabled) return;
+
+        showReviewModalAlert('');
+        stopLineAudioPreview();
+
+        if (regenBtn) {
+            regenBtn.disabled = true;
+            regenBtn.classList.add('loading');
+            regenBtn.textContent = '⏳ Đang sinh...';
+        }
+
+        try {
+            saveSettings();
+            const sessionKey = (currentSessionState && currentSessionState.sessionKey)
+                ? currentSessionState.sessionKey
+                : SessionStore.sanitizeSessionKey('quick_session');
+            if (!currentSessionState) {
+                currentSessionState = {
+                    sessionKey: sessionKey,
+                    sequenceName: sessionKey,
+                    baseName: sessionKey,
+                    outputDir: getSafeWorkDir(),
+                    sequenceDurationSec: latestSequenceDurationSec || 0,
+                    timelineCeilingSec: latestSequenceDurationSec || 0,
+                    firstClipStartSec: latestTimelineOffsetSec || 0,
+                    renderedViaPremiereDirect: false,
+                    seqSettings: { width: 1920, height: 1080, fps: 29.97, timebase: 30 },
+                    chapters: latestVideoChapters || [],
+                    segments: activeReviewSession ? activeReviewSession.items : []
+                };
+            }
+
+            const cacheDir = SessionStore.getTtsCacheDir(sessionKey);
+            const outMp3Path = path.join(cacheDir, `line_${item.id}.mp3`);
+
+            // Lấy ngữ cảnh câu liền trước & liền sau (chỉ tiếng Anh)
+            const allItems = activeReviewSession ? activeReviewSession.items : [];
+            let prevEn = '';
+            let nextEn = '';
+            for (let p = idx - 1; p >= 0; p--) {
+                if (allItems[p] && allItems[p].checked && allItems[p].text) {
+                    prevEn = String(allItems[p].text).replace(/\r?\n/g, ' ').trim();
+                    break;
+                }
+            }
+            for (let n = idx + 1; n < allItems.length; n++) {
+                if (allItems[n] && allItems[n].checked && allItems[n].text) {
+                    nextEn = String(allItems[n].text).replace(/\r?\n/g, ' ').trim();
+                    break;
+                }
+            }
+
+            addLog(`🔄 Đang tái sinh lẻ câu #${item.id} bằng ElevenLabs (${modelId})...`, "info");
+            await requestElevenLabsTtsLine(elevenApiKey, voiceId, modelId, voiceSettings, enText, prevEn, nextEn, outMp3Path);
+
+            item.cachedMp3Path = outMp3Path;
+            item.audioHash = computeLineAudioHash(enText, voiceId, modelId, voiceSettings);
+            const durSec = await getActualVideoDurationSec(outMp3Path);
+            if (durSec > 0) item.actualDur = durSec;
+
+            // Lưu session ngay sau khi sinh lẻ thành công
+            SessionStore.saveCurrentSession();
+            updateSingleReviewCardCacheUI(cardEl, item);
+            updateReviewStats();
+
+            addLog(`✅ Đã tái sinh xong câu #${item.id} (${durSec > 0 ? durSec.toFixed(2) + 's' : 'OK'}) — Đã lưu vào tts_cache & phát nghe thử!`, "success");
+            loadElevenLabsData(true).catch(() => {});
+
+            if (playBtn) {
+                playLineAudio(item, playBtn);
+            }
+        } catch (err) {
+            showReviewModalAlert(`❌ Lỗi tái sinh câu #${item.id}: ${err.message}`);
+            addLog(`❌ Lỗi tái sinh lẻ câu #${item.id}: ${err.message}`, "error");
+        } finally {
+            if (regenBtn) {
+                regenBtn.disabled = false;
+                regenBtn.classList.remove('loading');
+                regenBtn.textContent = '🔄 Sinh lại câu này';
+            }
         }
     }
 
@@ -5107,12 +5313,17 @@ ${JSON.stringify(condensedScript)}`;
         const total = items.length;
         let selectedCount = 0;
         let totalChars = 0;
+        let newCharsNeeded = 0;
 
         for (const item of items) {
             if (item.checked) {
                 selectedCount++;
                 const cleanText = String(item.text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
                 totalChars += cleanText.length;
+                const cacheState = getLineCacheState(item);
+                if (!cacheState.isMatch) {
+                    newCharsNeeded += cleanText.length;
+                }
             }
         }
 
@@ -5121,6 +5332,9 @@ ${JSON.stringify(condensedScript)}`;
         }
         if (reviewCharCount) {
             reviewCharCount.textContent = totalChars.toLocaleString('en-US');
+        }
+        if (reviewNewCharCount) {
+            reviewNewCharCount.textContent = newCharsNeeded.toLocaleString('en-US');
         }
         if (btnReviewSubOnly) {
             btnReviewSubOnly.disabled = selectedCount === 0;
@@ -5145,6 +5359,7 @@ ${JSON.stringify(condensedScript)}`;
         });
         showReviewModalAlert('');
         updateReviewStats();
+        SessionStore.scheduleDebouncedSave();
     }
 
     function invertReviewSelection() {
@@ -5160,6 +5375,7 @@ ${JSON.stringify(condensedScript)}`;
         });
         showReviewModalAlert('');
         updateReviewStats();
+        SessionStore.scheduleDebouncedSave();
     }
 
     function selectBalancedRandomSegments(targetCount) {
@@ -5287,26 +5503,32 @@ ${JSON.stringify(condensedScript)}`;
 
         showReviewModalAlert('');
         updateReviewStats();
+        SessionStore.scheduleDebouncedSave();
         addLog(`🎲 Đã chọn ngẫu nhiên ${selected.size}/${N} câu phân bổ đều toàn video (khóa câu #1 và #${N}).`, "info");
     }
 
     function finalizeReviewModal(action) {
         if (!activeReviewSession) return;
+        stopLineAudioPreview();
 
         if (action === 'cancel') {
+            if (activeReviewSession.isStandalone) {
+                showReviewModalAlert('');
+                switchMainTab('run');
+                return;
+            }
             const resolver = activeReviewSession.resolve;
-            activeReviewSession = null;
-            if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'none';
-            if (reviewStickyFooter) reviewStickyFooter.style.display = 'none';
-            if (reviewTimingBanner) reviewTimingBanner.style.display = 'none';
+            activeReviewSession.resolve = null;
+            activeReviewSession.isStandalone = true;
+            if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'inline-flex';
             if (reviewSessionPill) {
-                reviewSessionPill.textContent = '⏹️ Đã hủy duyệt';
+                reviewSessionPill.textContent = '⏹️ Đã hủy duyệt (Có thể duyệt lại)';
                 reviewSessionPill.classList.remove('approved');
             }
             setReviewTabBadge('hidden');
             showReviewModalAlert('');
             switchMainTab('run');
-            resolver({ action: 'cancel', approvedSegments: [] });
+            if (resolver) resolver({ action: 'cancel', approvedSegments: [] });
             return;
         }
 
@@ -5317,6 +5539,13 @@ ${JSON.stringify(condensedScript)}`;
                 startSec: item.startSec,
                 endSec: item.endSec,
                 timecode: item.timecode,
+                visualAction: item.visualAction || '',
+                viText: item.viText || '',
+                audioHash: item.audioHash || '',
+                cachedMp3Path: item.cachedMp3Path || '',
+                actualStartSec: item.actualStartSec,
+                actualEndSec: item.actualEndSec,
+                actualDur: item.actualDur,
                 text: String(item.text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim()
             }))
             .filter(item => item.text.length > 0);
@@ -5342,11 +5571,8 @@ ${JSON.stringify(condensedScript)}`;
             }
         }
 
-        const resolver = activeReviewSession.resolve;
-        activeReviewSession = null;
-        if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'none';
-        if (reviewStickyFooter) reviewStickyFooter.style.display = 'none';
-        if (reviewTimingBanner) reviewTimingBanner.style.display = 'none';
+        SessionStore.saveCurrentSession();
+
         if (reviewSessionPill) {
             reviewSessionPill.textContent = `✅ Đã duyệt (${approvedSegments.length} câu)`;
             reviewSessionPill.classList.add('approved');
@@ -5354,7 +5580,17 @@ ${JSON.stringify(condensedScript)}`;
         setReviewTabBadge('hidden');
         showReviewModalAlert('');
         switchMainTab('run');
-        resolver({ action, approvedSegments });
+
+        if (!activeReviewSession.isStandalone && activeReviewSession.resolve) {
+            const resolver = activeReviewSession.resolve;
+            activeReviewSession.resolve = null;
+            activeReviewSession.isStandalone = true;
+            if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'none';
+            resolver({ action, approvedSegments });
+        } else {
+            // Phiên đã khôi phục hoặc người dùng quay lại Tab 2 sửa/sinh lẻ rồi cập nhật lại nhanh Timeline
+            runStandalonePostReview(action, approvedSegments);
+        }
     }
 
     function updateReviewViVisibilityUI() {
@@ -5368,8 +5604,11 @@ ${JSON.stringify(condensedScript)}`;
         }
     }
 
-    function openScriptReviewModal(segments) {
+    function openScriptReviewModal(segments, options = {}) {
+        const isStandalone = Boolean(options && options.standalone);
         return new Promise((resolve) => {
+            stopLineAudioPreview();
+
             const items = (segments || []).map((seg, idx) => {
                 const startMs = Math.max(0, Math.round((seg.startSec || 0) * 1000));
                 const endMs = Math.max(startMs + 500, Math.round((seg.endSec || (seg.startSec + 2.5)) * 1000));
@@ -5384,11 +5623,16 @@ ${JSON.stringify(condensedScript)}`;
                     visualAction: String(seg.visualAction || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim(),
                     text: String(seg.text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim(),
                     viText: String(seg.viText || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim(),
-                    checked: true
+                    checked: seg.checked !== false,
+                    audioHash: seg.audioHash || '',
+                    cachedMp3Path: seg.cachedMp3Path || '',
+                    actualStartSec: (typeof seg.actualStartSec === 'number' && !isNaN(seg.actualStartSec)) ? seg.actualStartSec : null,
+                    actualEndSec: (typeof seg.actualEndSec === 'number' && !isNaN(seg.actualEndSec)) ? seg.actualEndSec : null,
+                    actualDur: (typeof seg.actualDur === 'number' && !isNaN(seg.actualDur)) ? seg.actualDur : null
                 };
             });
 
-            activeReviewSession = { items, resolve };
+            activeReviewSession = { items, resolve: isStandalone ? null : resolve, isStandalone };
 
             if (reviewSubPillCount) {
                 reviewSubPillCount.textContent = String(items.length);
@@ -5403,6 +5647,7 @@ ${JSON.stringify(condensedScript)}`;
 
                     const card = document.createElement('div');
                     card.className = 'review-item';
+                    if (!item.checked) card.classList.add('excluded');
                     card.setAttribute('data-idx', String(idx));
 
                     const cbWrap = document.createElement('label');
@@ -5410,12 +5655,13 @@ ${JSON.stringify(condensedScript)}`;
                     const cb = document.createElement('input');
                     cb.type = 'checkbox';
                     cb.className = 'review-checkbox';
-                    cb.checked = true;
+                    cb.checked = item.checked;
                     cb.addEventListener('change', () => {
                         item.checked = cb.checked;
                         card.classList.toggle('excluded', !cb.checked);
                         showReviewModalAlert('');
                         updateReviewStats();
+                        SessionStore.scheduleDebouncedSave();
                     });
                     cbWrap.appendChild(cb);
 
@@ -5424,6 +5670,9 @@ ${JSON.stringify(condensedScript)}`;
 
                     const meta = document.createElement('div');
                     meta.className = 'review-item-meta';
+
+                    const metaLeft = document.createElement('div');
+                    metaLeft.className = 'review-meta-left';
 
                     const idBadge = document.createElement('span');
                     idBadge.className = 'review-id-badge';
@@ -5445,11 +5694,39 @@ ${JSON.stringify(condensedScript)}`;
                     excludedBadge.className = 'review-excluded-badge';
                     excludedBadge.textContent = 'Đã loại bỏ';
 
-                    meta.appendChild(idBadge);
-                    meta.appendChild(tcSpan);
-                    meta.appendChild(durSpan);
-                    meta.appendChild(tightBadge);
-                    meta.appendChild(excludedBadge);
+                    metaLeft.appendChild(idBadge);
+                    metaLeft.appendChild(tcSpan);
+                    metaLeft.appendChild(durSpan);
+                    metaLeft.appendChild(tightBadge);
+                    metaLeft.appendChild(excludedBadge);
+
+                    // Nhóm thao tác nhanh ở góc phải tiêu đề thẻ: Badge cache + Nghe thử + Sinh lại câu này
+                    const lineActions = document.createElement('div');
+                    lineActions.className = 'review-line-actions';
+
+                    const voiceBadge = document.createElement('span');
+                    voiceBadge.className = 'review-voice-badge';
+
+                    const playBtn = document.createElement('button');
+                    playBtn.type = 'button';
+                    playBtn.className = 'btn-play-line';
+                    playBtn.textContent = '🔊 Nghe thử';
+                    playBtn.title = 'Nghe thử file Voice đã sinh của câu này';
+                    playBtn.addEventListener('click', () => playLineAudio(item, playBtn));
+
+                    const regenBtn = document.createElement('button');
+                    regenBtn.type = 'button';
+                    regenBtn.className = 'btn-regen-line';
+                    regenBtn.textContent = '🔄 Sinh lại câu này';
+                    regenBtn.title = 'Gọi ElevenLabs sinh lại duy nhất câu tiếng Anh này (không ảnh hưởng các câu khác)';
+                    regenBtn.addEventListener('click', () => regenerateSingleLine(item, idx, card));
+
+                    lineActions.appendChild(voiceBadge);
+                    lineActions.appendChild(playBtn);
+                    lineActions.appendChild(regenBtn);
+
+                    meta.appendChild(metaLeft);
+                    meta.appendChild(lineActions);
 
                     // Dòng chú thích cảnh gốc từ Bước 1 đặt ngay trên ô Tiếng Anh để đối chiếu khớp Hình - Tiếng
                     const visualNote = document.createElement('div');
@@ -5472,7 +5749,9 @@ ${JSON.stringify(condensedScript)}`;
                     ta.addEventListener('input', () => {
                         item.text = ta.value;
                         autoResizeTextarea(ta);
+                        updateSingleReviewCardCacheUI(card, item);
                         updateReviewStats();
+                        SessionStore.scheduleDebouncedSave();
                     });
 
                     enBlock.appendChild(enLabel);
@@ -5500,6 +5779,7 @@ ${JSON.stringify(condensedScript)}`;
 
                     card.appendChild(cbWrap);
                     card.appendChild(content);
+                    updateSingleReviewCardCacheUI(card, item);
                     frag.appendChild(card);
                 });
 
@@ -5514,11 +5794,11 @@ ${JSON.stringify(condensedScript)}`;
             if (scriptReviewModal) scriptReviewModal.style.display = 'flex';
             if (reviewStickyFooter) reviewStickyFooter.style.display = 'flex';
             if (reviewSessionPill) {
-                reviewSessionPill.textContent = '⏸️ Đang chờ duyệt';
+                reviewSessionPill.textContent = isStandalone ? '📂 Phiên đã khôi phục' : '⏸️ Đang chờ duyệt';
                 reviewSessionPill.classList.remove('approved');
             }
-            if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'inline-flex';
-            setReviewTabBadge('waiting', '• Chờ duyệt');
+            if (btnReopenReviewModal) btnReopenReviewModal.style.display = isStandalone ? 'none' : 'inline-flex';
+            setReviewTabBadge(isStandalone ? 'ready' : 'waiting', isStandalone ? '• Đã nạp' : '• Chờ duyệt');
 
             // Tự động chuyển sang Tab 2 (Duyệt & Chapters) để người dùng duyệt rộng rãi
             switchReviewSubTab('script');
@@ -5526,7 +5806,37 @@ ${JSON.stringify(condensedScript)}`;
             const tabPanelReview = document.getElementById('tabPanelReview');
             if (tabPanelReview) tabPanelReview.scrollTop = 0;
             requestAnimationFrame(() => resizeAllReviewTextareas());
+
+            if (isStandalone) {
+                resolve({ action: 'standalone_opened', approvedSegments: [] });
+            }
         });
+    }
+
+    function loadLastSavedSessionToReview() {
+        if (isProcessing) {
+            addLog("⚠️ Đang có tiến trình chạy, vui lòng đợi xong trước khi nạp phiên khác.", "warning");
+            return;
+        }
+        const latestFile = SessionStore.findLatestSessionFile();
+        const loaded = latestFile ? SessionStore.readSessionSummary(latestFile) : null;
+        if (!loaded) {
+            addLog("⚠️ Không tìm thấy phiên làm việc nào đã lưu trên ổ đĩa.", "warning");
+            refreshLoadSessionButtonUI();
+            return;
+        }
+
+        currentSessionState = loaded;
+        latestVideoChapters = Array.isArray(loaded.chapters) ? loaded.chapters : [];
+        latestTimelineOffsetSec = loaded.renderedViaPremiereDirect ? 0 : (Number(loaded.firstClipStartSec) || 0);
+        latestSequenceDurationSec = Number(loaded.timelineCeilingSec || loaded.sequenceDurationSec) || 0;
+
+        renderChaptersTab(latestVideoChapters, latestTimelineOffsetSec);
+
+        const cachedCount = loaded.segments.filter(s => s && s.cachedMp3Path && fs && fs.existsSync(s.cachedMp3Path)).length;
+        addLog(`📂 Đã khôi phục phiên "${loaded.sequenceName || loaded.baseName}" (${loaded.segments.length} câu, ${cachedCount} câu đã có sẵn Voice cache).`, "success");
+
+        openScriptReviewModal(loaded.segments, { standalone: true });
     }
 
     function buildApprovedSrtFromSegments(approvedSegments) {
@@ -5661,41 +5971,73 @@ ${JSON.stringify(condensedScript)}`;
         throw lastError || new Error("ElevenLabs TTS thất bại sau 3 lần thử.");
     }
 
-    async function generateElevenLabsVoiceLines(approvedSegments, apiKey, voiceId, modelId, voiceSettings, runTimestamp, tempFilesTracker) {
-        const workDir = getSafeWorkDir();
+    async function generateElevenLabsVoiceLines(approvedSegments, apiKey, voiceId, modelId, voiceSettings, sessionKey) {
+        const ttsCacheDir = SessionStore.getTtsCacheDir(sessionKey || 'default_session');
         const totalLines = approvedSegments.length;
         const mp3Paths = new Array(totalLines);
         const CONCURRENCY = 2; // Batch Concurrency = 2 để ổn định & tránh Rate Limit 429
 
         let completedCount = 0;
+        let cacheHitCount = 0;
+        let newlyGeneratedCount = 0;
         let nextIndex = 0;
         let aborted = false;
 
         ProgressTracker.startStage('voice', `Đang sinh voice: 0/${totalLines} câu...`, `Sinh Voice 0/${totalLines} câu`);
-        addLog(`🎙️ Bắt đầu sinh ${totalLines} câu Voice ElevenLabs (Model: ${modelId}, Concurrency: ${CONCURRENCY})...`, "step");
+        addLog(`🎙️ Bắt đầu sinh ${totalLines} câu Voice ElevenLabs với Smart Hash Cache (Model: ${modelId}, Concurrency: ${CONCURRENCY})...`, "step");
 
         const cleanTexts = approvedSegments.map(s => String(s.text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim());
+
+        const syncSegmentCacheToReviewAndSession = (seg) => {
+            if (activeReviewSession && Array.isArray(activeReviewSession.items)) {
+                const matchIdx = activeReviewSession.items.findIndex(it => Number(it.id) === Number(seg.id));
+                if (matchIdx !== -1) {
+                    activeReviewSession.items[matchIdx].audioHash = seg.audioHash;
+                    activeReviewSession.items[matchIdx].cachedMp3Path = seg.cachedMp3Path;
+                    const cardEl = reviewListContainer ? reviewListContainer.querySelector(`.review-item[data-idx="${matchIdx}"]`) : null;
+                    if (cardEl) updateSingleReviewCardCacheUI(cardEl, activeReviewSession.items[matchIdx]);
+                }
+            }
+            SessionStore.saveCurrentSession();
+        };
 
         const worker = async () => {
             while (nextIndex < totalLines && !aborted) {
                 const i = nextIndex++;
                 if (i >= totalLines) break;
 
+                const seg = approvedSegments[i];
                 const lineText = cleanTexts[i];
                 const prevText = i > 0 ? cleanTexts[i - 1] : '';
                 const nextText = i < totalLines - 1 ? cleanTexts[i + 1] : '';
-                const outMp3Path = path.join(workDir, `tts_line_${i}_${runTimestamp}.mp3`);
-                tempFilesTracker.push(outMp3Path);
+                const currentHash = computeLineAudioHash(lineText, voiceId, modelId, voiceSettings);
+                const cachedPath = seg.cachedMp3Path || path.join(ttsCacheDir, `line_${seg.id}.mp3`);
+
+                // Smart Hash Cache: khớp 100% hash và tồn tại file trên ổ đĩa -> bỏ qua API (0 credit!)
+                if (seg.cachedMp3Path && fs.existsSync(seg.cachedMp3Path) && fs.statSync(seg.cachedMp3Path).size >= 256 && seg.audioHash === currentHash) {
+                    mp3Paths[i] = seg.cachedMp3Path;
+                    cacheHitCount++;
+                    completedCount++;
+                    ProgressTracker.updateVoiceProgress(completedCount, totalLines);
+                    addLog(`♻️ Câu #${seg.id}: Dùng lại Voice cache (0 credit)`, "dim");
+                    continue;
+                }
+
+                const outMp3Path = path.join(ttsCacheDir, `line_${seg.id}.mp3`);
 
                 try {
                     await requestElevenLabsTtsLine(apiKey, voiceId, modelId, voiceSettings, lineText, prevText, nextText, outMp3Path);
                     mp3Paths[i] = outMp3Path;
+                    seg.cachedMp3Path = outMp3Path;
+                    seg.audioHash = currentHash;
+                    newlyGeneratedCount++;
                     completedCount++;
                     ProgressTracker.updateVoiceProgress(completedCount, totalLines);
-                    addLog(`🔊 Đã sinh voice [${completedCount}/${totalLines}] (#${approvedSegments[i].id}): "${lineText.slice(0, 55)}${lineText.length > 55 ? '...' : ''}"`, "dim");
+                    syncSegmentCacheToReviewAndSession(seg);
+                    addLog(`🔊 Đã sinh voice mới [${completedCount}/${totalLines}] (#${seg.id}): "${lineText.slice(0, 55)}${lineText.length > 55 ? '...' : ''}"`, "dim");
                 } catch (err) {
                     aborted = true;
-                    throw new Error(`Lỗi sinh voice câu #${approvedSegments[i].id} (${i + 1}/${totalLines}): ${err.message}`);
+                    throw new Error(`Lỗi sinh voice câu #${seg.id} (${i + 1}/${totalLines}): ${err.message}`);
                 }
             }
         };
@@ -5707,6 +6049,8 @@ ${JSON.stringify(condensedScript)}`;
             throw failed.reason;
         }
 
+        if (activeReviewSession) updateReviewStats();
+        addLog(`✅ Hoàn tất chuẩn bị Voice: ${cacheHitCount} câu dùng lại cache (0 credit) | ${newlyGeneratedCount} câu sinh mới từ ElevenLabs.`, "success");
         return mp3Paths;
     }
 
@@ -5729,8 +6073,8 @@ ${JSON.stringify(condensedScript)}`;
         buffer.writeUInt32LE(dataSize, 40);
     }
 
-    async function buildSyncedVoiceoverWav(approvedSegments, mp3Paths, outputWavPath, runTimestamp, tempFilesTracker) {
-        const workDir = getSafeWorkDir();
+    async function buildSyncedVoiceoverWav(approvedSegments, mp3Paths, outputWavPath, sessionKey) {
+        const ttsCacheDir = SessionStore.getTtsCacheDir(sessionKey || 'default_session');
         const TARGET_SAMPLE_RATE = 48000;
         const CHANNELS = 2;
         const BITS_PER_SAMPLE = 16;
@@ -5743,7 +6087,6 @@ ${JSON.stringify(condensedScript)}`;
         addLog(`🎛️ Đang giải mã PCM 48kHz & xếp giọng Chống Đè Tuyệt Đối (Zero-Overlap Cursor Guard | trần atempo ≤ 1.12x | đệm sạch ≥ 250ms) cho ${approvedSegments.length} đoạn voice...`, "info");
 
         const pcmItems = [];
-        const tempPcmPaths = [];
         let compressedCount = 0;
         let shiftedCount = 0;
         let cursorSec = 0;
@@ -5784,9 +6127,8 @@ ${JSON.stringify(condensedScript)}`;
                 }
             }
 
-            const pcmPath = path.join(workDir, `tts_line_${i}_${runTimestamp}.pcm`);
-            tempFilesTracker.push(pcmPath);
-            tempPcmPaths.push(pcmPath);
+            // Lưu giữ line_${seg.id}.pcm trong tts_cache (KHÔNG xóa file .mp3 trong tts_cache để phục vụ nghe thử & tái sinh lẻ)
+            const pcmPath = path.join(ttsCacheDir, `line_${seg.id}.pcm`);
 
             const decodeArgs = ['-y', '-i', mp3Path];
             if (tempo > 1.005) {
@@ -5815,9 +6157,12 @@ ${JSON.stringify(condensedScript)}`;
             cursorSec = actualEndSec;
             cursorEndFrame = endFrame;
 
-            // Quy tắc 3: Đồng bộ ngược 100% mốc thời gian của approvedSegments[i] theo đúng vị trí WAV thực tế
+            // Quy tắc 3: Đồng bộ ngược 100% mốc thời gian thực tế của approvedSegments[i] + lưu actualStartSec/actualEndSec/actualDur
             const syncStartMs = Math.max(0, Math.round(actualStartSec * 1000));
             const syncEndMs = Math.max(syncStartMs + 400, Math.round(actualEndSec * 1000));
+            seg.actualStartSec = actualStartSec;
+            seg.actualEndSec = actualEndSec;
+            seg.actualDur = finalSpokenDur;
             seg.startSec = syncStartMs / 1000;
             seg.endSec = syncEndMs / 1000;
             seg.timecode = `${msToTimeStr(syncStartMs)} --> ${msToTimeStr(syncEndMs)}`;
@@ -5851,23 +6196,433 @@ ${JSON.stringify(condensedScript)}`;
             throw new Error("Không tạo được file WAV Voiceover hợp lệ.");
         }
 
-        // Bước 4: Xóa sạch toàn bộ file tạm tts_line_*.mp3 và tts_line_*.pcm ngay sau khi ghi WAV thành công
-        for (const mp3Path of mp3Paths) {
-            try {
-                if (mp3Path && fs.existsSync(mp3Path)) fs.unlinkSync(mp3Path);
-            } catch (e) {}
-        }
-        for (const pcmPath of tempPcmPaths) {
-            try {
-                if (pcmPath && fs.existsSync(pcmPath)) fs.unlinkSync(pcmPath);
-            } catch (e) {}
-        }
-
         const wavSize = fs.statSync(outputWavPath).size;
         const wavDur = totalFrames / TARGET_SAMPLE_RATE;
-        addLog(`✅ Đã xuất file Voiceover WAV chuẩn Premiere Pro (PCM 16-bit, 48kHz, Stereo | ${formatBytes(wavSize)} | ${formatSecondsToMMSS(wavDur)} | Co nhẹ ≤1.12x: ${compressedCount} câu | Tự dịch chống đè: ${shiftedCount} câu): ${outputWavPath}`, "success");
+        addLog(`✅ Đã ghép Voiceover WAV thô chuẩn Premiere Pro (PCM 16-bit, 48kHz, Stereo | ${formatBytes(wavSize)} | ${formatSecondsToMMSS(wavDur)} | Co nhẹ ≤1.12x: ${compressedCount} câu | Tự dịch chống đè: ${shiftedCount} câu)`, "success");
 
         return outputWavPath;
+    }
+
+    /**
+     * PHẦN 3: Mastering Giọng đọc chuẩn YouTube (-15 LUFS) bằng FFmpeg đơn tuyến (-af, tương thích 100% FFmpeg 8.x/9.x)
+     * Bắt buộc ép lại -ar 48000 -ac 2 -c:a pcm_s16le phía sau loudnorm để tránh upsample 192kHz & không trôi thời lượng.
+     */
+    async function masterVoiceoverWav(rawWavPath, finalMasteredWavPath) {
+        const masterFilter = 'highpass=f=80,equalizer=f=220:t=q:w=1.2:g=1.5,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180:makeup=2dB,alimiter=limit=0.95:attack=5:release=50,loudnorm=I=-15:TP=-1.5:LRA=11';
+        const args = [
+            '-y',
+            '-i', rawWavPath,
+            '-af', masterFilter,
+            '-ar', '48000',
+            '-ac', '2',
+            '-c:a', 'pcm_s16le',
+            finalMasteredWavPath
+        ];
+
+        try {
+            addLog("✨ Đang chạy Mastering giọng đọc chuẩn YouTube (-15 LUFS, 48kHz PCM)...", "info");
+            await runFfmpegCommand(args);
+
+            if (!fs.existsSync(finalMasteredWavPath) || fs.statSync(finalMasteredWavPath).size < 1024) {
+                throw new Error("File WAV sau Mastering rỗng hoặc không hợp lệ.");
+            }
+
+            // Xóa file rawWavPath trung gian sau khi Mastering thành công
+            if (rawWavPath !== finalMasteredWavPath) {
+                try { if (fs.existsSync(rawWavPath)) fs.unlinkSync(rawWavPath); } catch (eDel) {}
+            }
+
+            const masteredSize = fs.statSync(finalMasteredWavPath).size;
+            addLog(`✨ Đã Mastering Voiceover chuẩn YouTube (-15 LUFS, 48kHz PCM | ${formatBytes(masteredSize)}): ${finalMasteredWavPath}`, "success");
+            return finalMasteredWavPath;
+        } catch (err) {
+            const errDetail = String((err && err.message) || err).trim();
+            addLog(`⚠️ Lỗi Mastering FFmpeg (tự động fallback dùng WAV thô để không gián đoạn Timeline): ${errDetail}`, "warning");
+            return rawWavPath;
+        }
+    }
+
+    /**
+     * PHẦN 4: Thuật toán gộp vùng Auto-Ducking & gọi ExtendScript chấm Keyframe trên Track A1
+     */
+    function buildDuckingRanges(segments, timelineOffsetSec = 0, fadeSec = 0.30) {
+        const offset = Math.max(0, Number(timelineOffsetSec) || 0);
+        const safeFade = Math.max(0.05, Number(fadeSec) || 0.30);
+        const mergeGapThreshold = safeFade * 2 + 0.4;
+
+        const rawRanges = [];
+        for (const seg of (segments || [])) {
+            if (!seg) continue;
+            const s = (typeof seg.actualStartSec === 'number' && !isNaN(seg.actualStartSec))
+                ? seg.actualStartSec
+                : Number(seg.startSec);
+            const e = (typeof seg.actualEndSec === 'number' && !isNaN(seg.actualEndSec))
+                ? seg.actualEndSec
+                : Number(seg.endSec);
+            if (isNaN(s) || isNaN(e) || e <= s) continue;
+            rawRanges.push({
+                start: Math.round((s + offset) * 1000) / 1000,
+                end: Math.round((e + offset) * 1000) / 1000
+            });
+        }
+
+        if (rawRanges.length === 0) return [];
+        rawRanges.sort((a, b) => a.start - b.start);
+
+        const merged = [{ start: rawRanges[0].start, end: rawRanges[0].end }];
+        for (let i = 1; i < rawRanges.length; i++) {
+            const prev = merged[merged.length - 1];
+            const curr = rawRanges[i];
+            if (curr.start - prev.end < mergeGapThreshold) {
+                prev.end = Math.max(prev.end, curr.end);
+            } else {
+                merged.push({ start: curr.start, end: curr.end });
+            }
+        }
+        return merged;
+    }
+
+    async function runAutoDuckingOnTrackA1(segments, timelineOffsetSec, duckDb, fadeSec, isReapply = false) {
+        const mergedRanges = buildDuckingRanges(segments, timelineOffsetSec, fadeSec);
+        if (mergedRanges.length === 0) {
+            return { success: false, skipped: true, message: "Không có vùng Voiceover hợp lệ để áp dụng Auto-Ducking." };
+        }
+
+        const payload = {
+            ranges: mergedRanges,
+            duckDb: Number(duckDb) || -14,
+            fadeSec: Math.max(0.05, Number(fadeSec) || 0.30),
+            targetTrackIndex: 0,
+            isReapply: Boolean(isReapply)
+        };
+        const payloadEscaped = JSON.stringify(payload).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        const res = await callExtendScript(`applyAutoDuckingToTrackA1("${payloadEscaped}")`);
+        return res;
+    }
+
+    async function reapplyAutoDuckingStandalone() {
+        if (isProcessing) {
+            addLog("⚠️ Đang có tiến trình chạy, vui lòng đợi xong trước khi áp dụng lại Auto-Ducking.", "warning");
+            return;
+        }
+        saveSettings();
+        const postCfg = getPostAudioSettings();
+
+        let sourceSegs = [];
+        let timelineOffsetSec = latestTimelineOffsetSec || 0;
+
+        if (currentSessionState && Array.isArray(currentSessionState.segments) && currentSessionState.segments.length > 0) {
+            const checkedWithActual = currentSessionState.segments.filter(s => s && s.checked !== false && typeof s.actualStartSec === 'number' && typeof s.actualEndSec === 'number');
+            sourceSegs = checkedWithActual.length > 0
+                ? checkedWithActual
+                : currentSessionState.segments.filter(s => s && s.checked !== false);
+            timelineOffsetSec = currentSessionState.renderedViaPremiereDirect ? 0 : (Number(currentSessionState.firstClipStartSec) || 0);
+        } else if (activeReviewSession && Array.isArray(activeReviewSession.items)) {
+            sourceSegs = activeReviewSession.items.filter(s => s && s.checked);
+        }
+
+        if (sourceSegs.length === 0) {
+            addLog("⚠️ Chưa có phiên làm việc nào để áp dụng Auto-Ducking A1. Hãy chạy quy trình hoặc bấm '📂 Nạp phiên gần nhất'.", "warning");
+            if (duckReapplyHint) duckReapplyHint.textContent = '⚠️ Chưa có dữ liệu phiên hiện tại — hãy chạy quy trình hoặc Nạp phiên gần nhất.';
+            return;
+        }
+
+        if (btnReapplyAutoDucking) {
+            btnReapplyAutoDucking.disabled = true;
+            btnReapplyAutoDucking.textContent = '⏳ Đang chấm Keyframe A1...';
+        }
+
+        try {
+            const res = await runAutoDuckingOnTrackA1(sourceSegs, timelineOffsetSec, postCfg.duckDb, postCfg.fadeSec, true);
+            if (res && res.success) {
+                addLog(`🔉 ${res.message}`, "success");
+                if (duckReapplyHint) {
+                    duckReapplyHint.textContent = `✅ Đã áp dụng ${postCfg.duckDb} dB (fade ${postCfg.fadeSec.toFixed(2)}s) lên ${res.duckedClipsCount} clip A1 (${res.mergedRegionsCount} vùng, ${res.totalKeyframesAdded} keyframes).`;
+                }
+            } else {
+                const msg = (res && (res.error || res.message)) || 'Lỗi không xác định';
+                addLog(`⚠️ Không thể áp dụng lại Auto-Ducking A1: ${msg}`, "warning");
+                if (duckReapplyHint) duckReapplyHint.textContent = `⚠️ ${msg}`;
+            }
+        } catch (err) {
+            addLog(`❌ Lỗi áp dụng lại Auto-Ducking A1: ${err.message}`, "error");
+            if (duckReapplyHint) duckReapplyHint.textContent = `❌ ${err.message}`;
+        } finally {
+            if (btnReapplyAutoDucking) {
+                btnReapplyAutoDucking.disabled = false;
+                btnReapplyAutoDucking.textContent = '🔉 Áp dụng lại Auto-Ducking A1';
+            }
+        }
+    }
+
+    /**
+     * Luồng Hậu duyệt dùng chung cho cả:
+     * (A) Quy trình chính startWorkflow() sau khi người dùng duyệt ở Tab 2
+     * (B) Phiên khôi phục từ '📂 Nạp phiên gần nhất' hoặc cập nhật nhanh sau khi sinh lẻ/sửa chữ ở Tab 2
+     */
+    async function executePostReviewPipeline(reviewDecision, ctx) {
+        const shouldAutoInsert = autoInsertTimeline ? autoInsertTimeline.checked : true;
+        const currentInsertMode = insertMode ? insertMode.value : 'caption_track';
+        const styleOptions = {
+            font: (subFont ? subFont.value.trim() : '') || 'Arial-BoldMT',
+            size: parseInt(subSize ? subSize.value : '65') || 65,
+            color: (subColor ? subColor.value : '#FFFFFF') || '#FFFFFF',
+            strokeColor: (subStrokeColor ? subStrokeColor.value : '#000000') || '#000000',
+            strokeWidth: parseInt(subStrokeWidth ? subStrokeWidth.value : '8') || 8,
+            posY: parseInt(subPosY ? subPosY.value : '85') || 85,
+            maxChars: parseInt(maxCharsPerLine ? maxCharsPerLine.value : '42') || 42
+        };
+        const postAudioCfg = getPostAudioSettings();
+
+        const timelineCeilingSec = Number(ctx.timelineCeilingSec || ctx.sequenceDurationSec) || 0;
+        const effectiveTimelineInsertStartSec = ctx.renderedViaPremiereDirect ? 0 : (Number(ctx.firstClipStartSec) || 0);
+        const videoChapters = Array.isArray(ctx.chapters) ? ctx.chapters : [];
+        const seqSettings = ctx.seqSettings || { width: 1920, height: 1080, fps: 29.97, timebase: 30 };
+        const originalDir = (ctx.outputDir && fs.existsSync(ctx.outputDir)) ? ctx.outputDir : getSafeWorkDir();
+        const baseName = ctx.baseName || 'ActionSub_Sequence';
+        const sessionKey = ctx.sessionKey || SessionStore.sanitizeSessionKey(ctx.sequenceName || baseName);
+        const totalBeforeReview = Number(ctx.totalBeforeReview) || reviewDecision.approvedSegments.length;
+
+        const approvedSegments = clampSegmentsToSequenceDuration(reviewDecision.approvedSegments, timelineCeilingSec);
+        const removedCount = Math.max(0, totalBeforeReview - approvedSegments.length);
+        addLog(`✅ Bạn đã duyệt ${approvedSegments.length}/${totalBeforeReview} câu thoại${removedCount > 0 ? ` (đã loại bỏ ${removedCount} câu)` : ''}.`, "success");
+
+        const runTimestamp = Date.now();
+
+        if (videoChapters.length > 0) {
+            const chaptersFilePath = path.join(originalDir, `${baseName}_chapters_${runTimestamp}.txt`);
+            fs.writeFileSync(chaptersFilePath, formatChaptersTextFile(videoChapters), 'utf-8');
+            addLog(`📑 Đã lưu file Chapters tại: ${chaptersFilePath}`, "info");
+        }
+
+        // ----------------------------------------------------
+        // CHẶNG 6B: SINH VOICE (SMART HASH CACHE) -> GHÉP WAV PCM -> MASTERING -15 LUFS
+        // ----------------------------------------------------
+        let finalVoiceWavPath = '';
+        if (reviewDecision.action === 'approve_voice') {
+            setProcessingState(true, '🎙️ Đang sinh & đồng bộ Voice...');
+            const hasFfmpegForVoice = await checkFfmpegAvailable();
+            if (!hasFfmpegForVoice) {
+                throw new Error("Không tìm thấy FFmpeg trên hệ thống để ghép và đồng bộ file Voiceover WAV.");
+            }
+
+            const elevenApiKey = elevenApiKeyInput ? elevenApiKeyInput.value.trim() : '';
+            const selectedVoiceId = elevenVoiceIdSelect ? elevenVoiceIdSelect.value : '';
+            const selectedElevenModel = (elevenModelIdSelect && elevenModelIdSelect.value) ? elevenModelIdSelect.value : 'eleven_v4';
+            const voiceSettings = getElevenVoiceSettings();
+            saveSettings();
+
+            const mp3Paths = await generateElevenLabsVoiceLines(
+                approvedSegments,
+                elevenApiKey,
+                selectedVoiceId,
+                selectedElevenModel,
+                voiceSettings,
+                sessionKey
+            );
+
+            ProgressTracker.startStage('voice', 'Đang đồng bộ & trộn file Voiceover WAV (48kHz PCM)...', 'Đang trộn WAV...');
+            const rawWavPath = postAudioCfg.enableMastering
+                ? path.join(originalDir, `${baseName}_voiceover_raw_${runTimestamp}.wav`)
+                : path.join(originalDir, `${baseName}_voiceover_${runTimestamp}.wav`);
+
+            await buildSyncedVoiceoverWav(approvedSegments, mp3Paths, rawWavPath, sessionKey);
+
+            // Đồng bộ actualStartSec/actualEndSec/actualDur ngược lại vào activeReviewSession & currentSessionState
+            if (activeReviewSession && Array.isArray(activeReviewSession.items)) {
+                for (const seg of approvedSegments) {
+                    const match = activeReviewSession.items.find(it => Number(it.id) === Number(seg.id));
+                    if (match) {
+                        match.actualStartSec = seg.actualStartSec;
+                        match.actualEndSec = seg.actualEndSec;
+                        match.actualDur = seg.actualDur;
+                        match.audioHash = seg.audioHash;
+                        match.cachedMp3Path = seg.cachedMp3Path;
+                    }
+                }
+            }
+
+            if (postAudioCfg.enableMastering) {
+                ProgressTracker.startStage('voice', 'Đang Mastering Voiceover chuẩn YouTube (-15 LUFS)...', 'Mastering -15 LUFS...');
+                const masteredOutPath = path.join(originalDir, `${baseName}_voiceover_${runTimestamp}.wav`);
+                finalVoiceWavPath = await masterVoiceoverWav(rawWavPath, masteredOutPath);
+            } else {
+                finalVoiceWavPath = rawWavPath;
+            }
+
+            ProgressTracker.completeStage('voice', postAudioCfg.enableMastering ? `${approvedSegments.length} câu (-15 LUFS)` : `${approvedSegments.length} câu WAV`);
+            loadElevenLabsData(true).catch(() => {});
+        } else {
+            ProgressTracker.completeStage('voice', 'Bỏ qua Voice');
+            addLog("⏭️ Đã bỏ qua bước sinh Voice theo lựa chọn của bạn — tiến hành chèn Sub & Chapters lên Timeline.", "info");
+        }
+
+        // Ghi file .SRT (và .XML nếu chọn Graphic Track) SAU KHI buildSyncedVoiceoverWav đã đồng bộ ngược mốc WAV thực tế
+        const approvedRawSrt = buildApprovedSrtFromSegments(approvedSegments);
+        const colorTag = (currentInsertMode === 'caption_track' && styleOptions.color !== '#ffffff') ? styleOptions.color : '';
+        const finalSrt = formatSubtitleText(approvedRawSrt, styleOptions.maxChars, colorTag);
+
+        const srtFileName = `${baseName}_sub_${runTimestamp}.srt`;
+        const finalSrtPath = path.join(originalDir, srtFileName);
+        fs.writeFileSync(finalSrtPath, finalSrt, 'utf-8');
+        addLog(
+            finalVoiceWavPath
+                ? `📄 Đã đồng bộ ngược 100% file SRT theo mốc Voiceover WAV thực tế (${approvedSegments.length} câu) tại: ${finalSrtPath}`
+                : `📄 Đã lưu file SRT đã duyệt (${approvedSegments.length} câu) tại: ${finalSrtPath}`,
+            "success"
+        );
+
+        let finalXmlPath = '';
+        if (currentInsertMode === 'xml_graphic_track') {
+            const xmlContent = generateStyledXMLFromSRT(finalSrt, styleOptions, seqSettings, runTimestamp);
+            const xmlFileName = `${baseName}_sub_${runTimestamp}.xml`;
+            finalXmlPath = path.join(originalDir, xmlFileName);
+            fs.writeFileSync(finalXmlPath, xmlContent, 'utf-8');
+            addLog(`Đã tạo file Graphic XML tại: ${finalXmlPath}`, "success");
+        }
+
+        // ----------------------------------------------------
+        // CHẶNG 7: ĐỒNG BỘ CHÈN TIMELINE (SRT + CHAPTER MARKERS + VOICEOVER WAV + AUTO-DUCKING A1)
+        // ----------------------------------------------------
+        setProcessingState(true, '🎬 Đang chèn lên Timeline...');
+        ProgressTracker.startStage('timeline', 'Đang chạy: Đồng bộ Sub + Chapters + Voice + Duck A1 lên Timeline...');
+
+        let voiceTrackName = '';
+        let chaptersInsertedCount = 0;
+        let duckingApplied = false;
+
+        if (shouldAutoInsert) {
+            // 7.1 Chèn SRT / Graphic Track
+            const escapedSrtPath = finalSrtPath.replace(/\\/g, '\\\\');
+            const escapedXmlPath = finalXmlPath ? finalXmlPath.replace(/\\/g, '\\\\') : '';
+            const styleJsonStr = JSON.stringify(styleOptions).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+
+            const insertRes = await callExtendScript(
+                `importAndInsertToTimeline("${escapedSrtPath}", "${escapedXmlPath}", "${currentInsertMode}", "${styleJsonStr}", "${runTimestamp}", ${effectiveTimelineInsertStartSec})`
+            );
+
+            if (insertRes.success) {
+                addLog(`🎉 ${insertRes.message}`, "success");
+            } else {
+                addLog(`⚠️ ${insertRes.error || insertRes.message}`, "warning");
+            }
+
+            // 7.2 Chèn Chapter Markers
+            if (videoChapters.length > 0) {
+                const chaptersJsonEscaped = JSON.stringify(videoChapters).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+                const chRes = await callExtendScript(
+                    `insertChapterMarkersToTimeline("${chaptersJsonEscaped}", ${effectiveTimelineInsertStartSec})`
+                );
+                if (chRes && chRes.success) {
+                    chaptersInsertedCount = Number(chRes.insertedCount) || videoChapters.length;
+                    addLog(`📑 ${chRes.message}`, "success");
+                } else if (chRes) {
+                    addLog(`⚠️ Không thể chèn Chapter Markers: ${chRes.error || chRes.message}`, "warning");
+                }
+            }
+
+            // 7.3 Chèn Voiceover WAV lên Track Audio trống (A2+)
+            if (finalVoiceWavPath && fs.existsSync(finalVoiceWavPath)) {
+                const escapedWavPath = finalVoiceWavPath.replace(/\\/g, '\\\\');
+                const voiceRes = await callExtendScript(
+                    `insertVoiceoverToTimeline("${escapedWavPath}", ${effectiveTimelineInsertStartSec})`
+                );
+                if (voiceRes && voiceRes.success) {
+                    voiceTrackName = voiceRes.trackName || 'A2';
+                    addLog(`🎙️ ${voiceRes.message}`, "success");
+                } else if (voiceRes) {
+                    addLog(`⚠️ Không thể chèn Voiceover vào Timeline: ${voiceRes.error || voiceRes.message}`, "warning");
+                }
+
+                // 7.4 Auto-Ducking Track A1 tự động theo mốc actualStartSec / actualEndSec đã gộp vùng
+                if (postAudioCfg.enableDucking) {
+                    addLog(`🔉 Đang chạy Auto-Ducking Track A1 (${postAudioCfg.duckDb} dB, fade ${postAudioCfg.fadeSec.toFixed(2)}s)...`, "info");
+                    try {
+                        const duckRes = await runAutoDuckingOnTrackA1(
+                            approvedSegments,
+                            effectiveTimelineInsertStartSec,
+                            postAudioCfg.duckDb,
+                            postAudioCfg.fadeSec,
+                            false
+                        );
+                        if (duckRes && duckRes.success) {
+                            duckingApplied = true;
+                            addLog(`🔉 ${duckRes.message}`, "success");
+                        } else if (duckRes) {
+                            addLog(`⚠️ Auto-Ducking A1: ${duckRes.error || duckRes.message}`, "warning");
+                        }
+                    } catch (duckErr) {
+                        addLog(`⚠️ Lỗi Auto-Ducking A1 (vẫn giữ nguyên Voice & SRT trên Timeline): ${duckErr.message}`, "warning");
+                    }
+                }
+            }
+        } else {
+            addLog("Chế độ tự động chèn Timeline đang tắt. Bạn có thể kéo file .srt và .wav vào Premiere thủ công.", "info");
+        }
+
+        // Lưu phiên làm việc lần thứ 4 (sau khi ghép WAV, Mastering & chèn Timeline hoàn tất)
+        if (currentSessionState) {
+            currentSessionState.lastWavPath = finalVoiceWavPath || currentSessionState.lastWavPath || '';
+            currentSessionState.lastSrtPath = finalSrtPath;
+            SessionStore.saveCurrentSession();
+        }
+
+        let timelineDoneLabel = 'Đã lưu SRT';
+        if (shouldAutoInsert) {
+            const parts = ['Sub'];
+            if (chaptersInsertedCount > 0 || videoChapters.length > 0) parts.push('Chapters');
+            if (finalVoiceWavPath) parts.push(`Voice ${voiceTrackName || 'A2'}`);
+            if (duckingApplied) parts.push('Duck A1');
+            timelineDoneLabel = parts.join(' + ');
+        }
+
+        ProgressTracker.completeStage('timeline', timelineDoneLabel);
+        const doneSummary = finalVoiceWavPath
+            ? `Hoàn tất toàn bộ (${approvedSegments.length} câu Sub + ${videoChapters.length} Chapters + Voice ${voiceTrackName || 'A2'}${duckingApplied ? ' + Duck A1' : ''})!`
+            : `Hoàn tất toàn bộ (${approvedSegments.length} câu Sub + ${videoChapters.length} Chapters)!`;
+        ProgressTracker.finishAll(true, doneSummary);
+        setProgress(100);
+    }
+
+    async function runStandalonePostReview(action, approvedSegments) {
+        if (isProcessing) return;
+        setProcessingState(true, '🎙️ Đang cập nhật Voice & Timeline...');
+        stopVoicePreview();
+        stopLineAudioPreview();
+
+        try {
+            ProgressTracker.reset();
+            ProgressTracker.completeStage('proxy', 'Từ phiên lưu');
+            ProgressTracker.completeStage('segment', 'Từ phiên lưu');
+            ProgressTracker.completeStage('step1', 'Từ phiên lưu');
+            ProgressTracker.completeStage('step2', `${activeReviewSession ? activeReviewSession.items.length : approvedSegments.length} câu`);
+            ProgressTracker.completeStage('step3', `Chapters (${latestVideoChapters.length})`);
+
+            const ctx = currentSessionState ? {
+                ...currentSessionState,
+                totalBeforeReview: activeReviewSession ? activeReviewSession.items.length : approvedSegments.length
+            } : {
+                sessionKey: 'restored_session',
+                sequenceName: 'ActionSub_Sequence',
+                baseName: 'ActionSub_Sequence',
+                outputDir: getSafeWorkDir(),
+                sequenceDurationSec: latestSequenceDurationSec,
+                timelineCeilingSec: latestSequenceDurationSec,
+                firstClipStartSec: latestTimelineOffsetSec,
+                renderedViaPremiereDirect: latestTimelineOffsetSec === 0,
+                chapters: latestVideoChapters,
+                seqSettings: { width: 1920, height: 1080, fps: 29.97, timebase: 30 },
+                totalBeforeReview: approvedSegments.length
+            };
+
+            await executePostReviewPipeline({ action, approvedSegments }, ctx);
+        } catch (err) {
+            console.error("Standalone post-review error:", err);
+            ProgressTracker.finishAll(false, `Lỗi: ${err.message}`);
+            addLog(`❌ LỖI: ${err.message}`, "error");
+        } finally {
+            setProcessingState(false);
+        }
     }
 
     // ==========================================
@@ -6055,8 +6810,14 @@ ${JSON.stringify(condensedScript)}`;
             }
 
             // ----------------------------------------------------
-            // CHẶNG 6A: TẠM DỪNG & MỞ TAB DUYỆT KỊCH BẢN (CHƯA LƯU SRT, CHƯA GỌI ELEVENLABS, CHƯA CHÈN TIMELINE)
+            // CHẶNG 6A: AUTOSAVE PHIÊN (LẦN 1) -> TẠM DỪNG & MỞ TAB DUYỆT KỊCH BẢN
             // ----------------------------------------------------
+            const originalMediaPath = clips[0].mediaPath;
+            const originalDir = path.dirname(originalMediaPath);
+            const sequenceNameDisplay = clipInfo.sequenceName || path.basename(originalMediaPath, path.extname(originalMediaPath));
+            const baseName = sequenceNameDisplay.replace(/[\\/:*?"<>|]/g, '_');
+            const sessionKey = SessionStore.sanitizeSessionKey(sequenceNameDisplay);
+
             const segmentsForReview = step2Segments.map((seg, idx) => {
                 const startMs = Math.max(0, Math.round((seg.startSec || 0) * 1000));
                 const endMs = Math.max(startMs + 500, Math.round((seg.endSec || (seg.startSec + 2.5)) * 1000));
@@ -6067,184 +6828,63 @@ ${JSON.stringify(condensedScript)}`;
                     timecode: seg.timecode || `${msToTimeStr(startMs)} --> ${msToTimeStr(endMs)}`,
                     visualAction: seg.visualAction || '',
                     text: seg.text,
-                    viText: seg.viText || ''
+                    viText: seg.viText || '',
+                    checked: true,
+                    audioHash: '',
+                    cachedMp3Path: '',
+                    actualStartSec: null,
+                    actualEndSec: null,
+                    actualDur: null
                 };
             });
+
+            // Khởi tạo & Autosave phiên làm việc ngay khi Pha 1 (Bước 1 -> Bước 2 -> Bước 3) hoàn tất
+            currentSessionState = {
+                sessionKey: sessionKey,
+                sequenceName: sequenceNameDisplay,
+                savedAt: new Date().toISOString(),
+                sequenceDurationSec: sequenceDurationSec,
+                timelineCeilingSec: timelineCeilingSec,
+                firstClipStartSec: firstClipStartSeconds,
+                renderedViaPremiereDirect: Boolean(clipInfo.renderedViaPremiereDirect),
+                baseName: baseName,
+                outputDir: originalDir,
+                seqSettings: seqSettings,
+                chapters: videoChapters,
+                lastWavPath: '',
+                lastSrtPath: '',
+                segments: segmentsForReview
+            };
+            SessionStore.saveCurrentSession();
+            addLog(`💾 Đã tự động lưu phiên "${sequenceNameDisplay}" (${segmentsForReview.length} câu) — Có thể khôi phục bất kỳ lúc nào qua nút "📂 Nạp phiên gần nhất".`, "info");
 
             ProgressTracker.pauseStage('voice', 'Chờ duyệt', '⏸️ Đang chờ bạn duyệt kịch bản...');
             setProcessingState(true, '⏸️ Đang chờ duyệt kịch bản...');
             addLog(`⏸️ Đã tạm dừng quy trình. Đang mở bảng duyệt ${segmentsForReview.length} câu kịch bản — hãy tích chọn câu cần giữ/loại bỏ trước khi tạo SRT & Voice!`, "warning");
 
-            const reviewDecision = await openScriptReviewModal(segmentsForReview);
+            const reviewDecision = await openScriptReviewModal(segmentsForReview, { standalone: false });
 
             if (!reviewDecision || reviewDecision.action === 'cancel') {
-                ProgressTracker.cancelWaiting('⏸️ Đã hủy duyệt kịch bản — Quy trình dừng ở trạng thái chờ.');
+                ProgressTracker.cancelWaiting('⏸️ Đã hủy duyệt kịch bản — Phiên đã được lưu, có thể quay lại Tab 2 duyệt tiếp bất kỳ lúc nào.');
                 addLog("⏹️ Bạn đã hủy duyệt kịch bản. Chưa ghi file SRT/Voice và chưa thay đổi Timeline.", "warning");
                 return;
             }
 
-            const approvedSegments = clampSegmentsToSequenceDuration(reviewDecision.approvedSegments, timelineCeilingSec);
-            const removedCount = segmentsForReview.length - approvedSegments.length;
-            addLog(`✅ Bạn đã duyệt ${approvedSegments.length}/${segmentsForReview.length} câu thoại${removedCount > 0 ? ` (đã loại bỏ ${removedCount} câu)` : ''}.`, "success");
-
-            // Chuẩn bị đường dẫn lưu file cùng thư mục media gốc
-            const originalMediaPath = clips[0].mediaPath;
-            const originalDir = path.dirname(originalMediaPath);
-            const baseName = clipInfo.sequenceName
-                ? clipInfo.sequenceName.replace(/[\\/:*?"<>|]/g, '_')
-                : path.basename(originalMediaPath, path.extname(originalMediaPath));
-            const runTimestamp = Date.now();
-
-            if (videoChapters.length > 0) {
-                const chaptersFilePath = path.join(originalDir, `${baseName}_chapters_${runTimestamp}.txt`);
-                fs.writeFileSync(chaptersFilePath, formatChaptersTextFile(videoChapters), 'utf-8');
-                addLog(`📑 Đã lưu file Chapters tại: ${chaptersFilePath}`, "info");
-            }
-
-            // ----------------------------------------------------
-            // CHẶNG 6B: SINH VOICE ELEVENLABS & GHÉP WAV ĐỒNG BỘ CHỐNG ĐÈ (NẾU CHỌN DUYỆT & SINH VOICE)
-            //           SAU ĐÓ MỚI GHI FILE .SRT ĐỒNG BỘ NGƯỢC 100% THEO MỐC WAV THỰC TẾ
-            // ----------------------------------------------------
-            let finalVoiceWavPath = '';
-            if (reviewDecision.action === 'approve_voice') {
-                setProcessingState(true, '🎙️ Đang sinh Voice ElevenLabs...');
-                const hasFfmpegForVoice = await checkFfmpegAvailable();
-                if (!hasFfmpegForVoice) {
-                    throw new Error("Không tìm thấy FFmpeg trên hệ thống để ghép và đồng bộ file Voiceover WAV.");
-                }
-
-                const elevenApiKey = elevenApiKeyInput ? elevenApiKeyInput.value.trim() : '';
-                const selectedVoiceId = elevenVoiceIdSelect ? elevenVoiceIdSelect.value : '';
-                const selectedElevenModel = (elevenModelIdSelect && elevenModelIdSelect.value) ? elevenModelIdSelect.value : 'eleven_v4';
-                const voiceSettings = getElevenVoiceSettings();
-                saveSettings();
-
-                const mp3Paths = await generateElevenLabsVoiceLines(
-                    approvedSegments,
-                    elevenApiKey,
-                    selectedVoiceId,
-                    selectedElevenModel,
-                    voiceSettings,
-                    runTimestamp,
-                    tempFilesTracker
-                );
-
-                ProgressTracker.startStage('voice', 'Đang đồng bộ & trộn file Voiceover WAV (48kHz PCM)...', 'Đang trộn WAV...');
-                finalVoiceWavPath = path.join(originalDir, `${baseName}_voiceover_${runTimestamp}.wav`);
-                await buildSyncedVoiceoverWav(approvedSegments, mp3Paths, finalVoiceWavPath, runTimestamp, tempFilesTracker);
-
-                ProgressTracker.completeStage('voice', `${approvedSegments.length} câu WAV`);
-                // Cập nhật lại hạn mức ký tự ElevenLabs còn lại sau khi sinh voice
-                loadElevenLabsData(true).catch(() => {});
-            } else {
-                ProgressTracker.completeStage('voice', 'Bỏ qua Voice');
-                addLog("⏭️ Đã bỏ qua bước sinh Voice theo lựa chọn của bạn — tiến hành chèn Sub & Chapters lên Timeline.", "info");
-            }
-
-            // Ghi file .SRT (và .XML nếu chọn Graphic Track) SAU KHI buildSyncedVoiceoverWav đã đồng bộ ngược mốc WAV thực tế
-            const approvedRawSrt = buildApprovedSrtFromSegments(approvedSegments);
-            const colorTag = (currentInsertMode === 'caption_track' && styleOptions.color !== '#ffffff') ? styleOptions.color : '';
-            const finalSrt = formatSubtitleText(approvedRawSrt, styleOptions.maxChars, colorTag);
-
-            const srtFileName = `${baseName}_sub_${runTimestamp}.srt`;
-            const finalSrtPath = path.join(originalDir, srtFileName);
-            fs.writeFileSync(finalSrtPath, finalSrt, 'utf-8');
-            addLog(
-                finalVoiceWavPath
-                    ? `📄 Đã đồng bộ ngược 100% file SRT theo mốc Voiceover WAV thực tế (${approvedSegments.length} câu) tại: ${finalSrtPath}`
-                    : `📄 Đã lưu file SRT đã duyệt (${approvedSegments.length} câu) tại: ${finalSrtPath}`,
-                "success"
-            );
-
-            let finalXmlPath = '';
-            if (currentInsertMode === 'xml_graphic_track') {
-                const xmlContent = generateStyledXMLFromSRT(finalSrt, styleOptions, seqSettings, runTimestamp);
-                const xmlFileName = `${baseName}_sub_${runTimestamp}.xml`;
-                finalXmlPath = path.join(originalDir, xmlFileName);
-                fs.writeFileSync(finalXmlPath, xmlContent, 'utf-8');
-                addLog(`Đã tạo file Graphic XML tại: ${finalXmlPath}`, "success");
-            }
-
-            // ----------------------------------------------------
-            // CHẶNG 7: ĐỒNG BỘ CHÈN TIMELINE (SRT + CHAPTER MARKERS + VOICEOVER WAV)
-            // ----------------------------------------------------
-            setProcessingState(true, '🎬 Đang chèn lên Timeline...');
-            ProgressTracker.startStage('timeline', 'Đang chạy: Đồng bộ Sub + Chapters + Voice lên Timeline...');
-
-            let voiceTrackName = '';
-            let chaptersInsertedCount = 0;
-
-            if (shouldAutoInsert) {
-                // 7.1 Chèn SRT / Graphic Track
-                const escapedSrtPath = finalSrtPath.replace(/\\/g, '\\\\');
-                const escapedXmlPath = finalXmlPath ? finalXmlPath.replace(/\\/g, '\\\\') : '';
-                const styleJsonStr = JSON.stringify(styleOptions).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-
-                const insertRes = await callExtendScript(
-                    `importAndInsertToTimeline("${escapedSrtPath}", "${escapedXmlPath}", "${currentInsertMode}", "${styleJsonStr}", "${runTimestamp}", ${effectiveTimelineInsertStartSec})`
-                );
-
-                if (insertRes.success) {
-                    addLog(`🎉 ${insertRes.message}`, "success");
-                } else {
-                    addLog(`⚠️ ${insertRes.error || insertRes.message}`, "warning");
-                }
-
-                // 7.2 Chèn Chapter Markers
-                if (videoChapters.length > 0) {
-                    const chaptersJsonEscaped = JSON.stringify(videoChapters).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-                    const chRes = await callExtendScript(
-                        `insertChapterMarkersToTimeline("${chaptersJsonEscaped}", ${effectiveTimelineInsertStartSec})`
-                    );
-                    if (chRes && chRes.success) {
-                        chaptersInsertedCount = Number(chRes.insertedCount) || videoChapters.length;
-                        addLog(`📑 ${chRes.message}`, "success");
-                    } else if (chRes) {
-                        addLog(`⚠️ Không thể chèn Chapter Markers: ${chRes.error || chRes.message}`, "warning");
-                    }
-                }
-
-                // 7.3 Chèn Voiceover WAV lên Track Audio trống (A2+)
-                if (finalVoiceWavPath && fs.existsSync(finalVoiceWavPath)) {
-                    const escapedWavPath = finalVoiceWavPath.replace(/\\/g, '\\\\');
-                    const voiceRes = await callExtendScript(
-                        `insertVoiceoverToTimeline("${escapedWavPath}", ${effectiveTimelineInsertStartSec})`
-                    );
-                    if (voiceRes && voiceRes.success) {
-                        voiceTrackName = voiceRes.trackName || 'A2';
-                        addLog(`🎙️ ${voiceRes.message}`, "success");
-                    } else if (voiceRes) {
-                        addLog(`⚠️ Không thể chèn Voiceover vào Timeline: ${voiceRes.error || voiceRes.message}`, "warning");
-                    }
-                }
-            } else {
-                addLog("Chế độ tự động chèn Timeline đang tắt. Bạn có thể kéo file .srt và .wav vào Premiere thủ công.", "info");
-            }
-
-            let timelineDoneLabel = 'Đã lưu SRT';
-            if (shouldAutoInsert) {
-                const parts = ['Sub'];
-                if (chaptersInsertedCount > 0 || videoChapters.length > 0) parts.push('Chapters');
-                if (finalVoiceWavPath) parts.push(`Voice ${voiceTrackName || 'A2'}`);
-                timelineDoneLabel = parts.join(' + ');
-            }
-
-            ProgressTracker.completeStage('timeline', timelineDoneLabel);
-            const doneSummary = finalVoiceWavPath
-                ? `Hoàn tất toàn bộ (${approvedSegments.length} câu Sub + ${videoChapters.length} Chapters + Voice ${voiceTrackName || 'A2'})!`
-                : `Hoàn tất toàn bộ (${approvedSegments.length} câu Sub + ${videoChapters.length} Chapters)!`;
-            ProgressTracker.finishAll(true, doneSummary);
-            setProgress(100);
+            await executePostReviewPipeline(reviewDecision, {
+                ...currentSessionState,
+                totalBeforeReview: segmentsForReview.length
+            });
         } catch (err) {
             console.error("Workflow error:", err);
             ProgressTracker.finishAll(false, `Lỗi: ${err.message}`);
             addLog(`❌ LỖI: ${err.message}`, "error");
         } finally {
-            activeReviewSession = null;
-            setReviewTabBadge('hidden');
+            setReviewTabBadge(currentSessionState ? 'ready' : 'hidden', currentSessionState ? '• Đã lưu' : '');
             if (btnReopenReviewModal) btnReopenReviewModal.style.display = 'none';
-            if (reviewStickyFooter) reviewStickyFooter.style.display = 'none';
-            if (reviewTimingBanner) reviewTimingBanner.style.display = 'none';
+            if (activeReviewSession) {
+                activeReviewSession.resolve = null;
+                activeReviewSession.isStandalone = true;
+            }
 
             for (const resFile of uploadedFileResources) {
                 if (resFile && resFile.name) {
