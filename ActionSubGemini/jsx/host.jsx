@@ -860,3 +860,256 @@ function insertVoiceoverToTimeline(wavPath, startOffsetSec) {
         });
     }
 }
+
+/**
+ * Tự động chấm Keyframe hạ âm lượng (Auto-Ducking) trên Track A1 (hoặc targetTrackIndex) tại các vùng có Voiceover.
+ * @param {string} payloadJsonStr JSON: { ranges: [{ start, end }], duckDb: -14, fadeSec: 0.30, targetTrackIndex: 0, isReapply: false }
+ */
+function applyAutoDuckingToTrackA1(payloadJsonStr) {
+    try {
+        if (!app.project || !app.project.activeSequence) {
+            return JSON.stringify({
+                success: false,
+                error: "Không có Active Sequence để áp dụng Auto-Ducking."
+            });
+        }
+
+        var activeSeq = app.project.activeSequence;
+        var payload = JSON.parse(payloadJsonStr);
+        var ranges = (payload && payload.ranges && payload.ranges instanceof Array) ? payload.ranges : [];
+        var duckDb = (payload && payload.duckDb !== undefined) ? Number(payload.duckDb) : -14;
+        var fadeSec = (payload && payload.fadeSec !== undefined) ? Math.max(0.02, Number(payload.fadeSec)) : 0.30;
+        var targetTrackIndex = (payload && payload.targetTrackIndex !== undefined) ? Number(payload.targetTrackIndex) : 0;
+        var isReapply = Boolean(payload && payload.isReapply);
+
+        if (isNaN(duckDb)) duckDb = -14;
+        if (duckDb > 0) duckDb = -Math.abs(duckDb);
+
+        if (ranges.length === 0) {
+            return JSON.stringify({
+                success: true,
+                duckedClipsCount: 0,
+                totalKeyframesAdded: 0,
+                mergedRegionsCount: 0,
+                message: "Không có vùng Voiceover nào để áp dụng Auto-Ducking."
+            });
+        }
+
+        var audioTracks = activeSeq.audioTracks;
+        if (!audioTracks || audioTracks.numTracks <= targetTrackIndex) {
+            return JSON.stringify({
+                success: false,
+                error: "Không tìm thấy Track A" + (targetTrackIndex + 1) + " trên Active Sequence."
+            });
+        }
+
+        var targetTrack = audioTracks[targetTrackIndex];
+        if (!targetTrack || !targetTrack.clips || targetTrack.clips.numItems === 0) {
+            return JSON.stringify({
+                success: true,
+                duckedClipsCount: 0,
+                totalKeyframesAdded: 0,
+                mergedRegionsCount: ranges.length,
+                message: "Track A" + (targetTrackIndex + 1) + " không có clip âm thanh nền nào để hạ âm lượng."
+            });
+        }
+
+        var DEFAULT_ZERO_DB_LINEAR = 0.17782794; // 0 dB chuẩn nội bộ ADBE Volume Level của Premiere Pro
+        var duckRatio = Math.pow(10, duckDb / 20);
+        var duckedClipsCount = 0;
+        var totalKeyframesAdded = 0;
+
+        function readLevelAtClipTime(prop, clipSec) {
+            try {
+                var tObj = new Time();
+                tObj.seconds = clipSec;
+                var v1 = Number(prop.getValueAtTime(tObj));
+                if (!isNaN(v1) && v1 > 0) return v1;
+            } catch (e1) {}
+            try {
+                var v2 = Number(prop.getValueAtTime(clipSec));
+                if (!isNaN(v2) && v2 > 0) return v2;
+            } catch (e2) {}
+            try {
+                var v3 = Number(prop.getValue());
+                if (!isNaN(v3) && v3 > 0) return v3;
+            } catch (e3) {}
+            return DEFAULT_ZERO_DB_LINEAR;
+        }
+
+        function setKeyPoint(prop, clipSec, val) {
+            var safeVal = Math.max(0.0001, Math.min(1.0, Number(val)));
+            try {
+                prop.addKey(clipSec);
+                prop.setValueAtKey(clipSec, safeVal, true);
+                return true;
+            } catch (eNum) {
+                try {
+                    var tObj = new Time();
+                    tObj.seconds = clipSec;
+                    prop.addKey(tObj);
+                    prop.setValueAtKey(tObj, safeVal, true);
+                    return true;
+                } catch (eObj) {
+                    return false;
+                }
+            }
+        }
+
+        function findVolumeLevelProperty(clip) {
+            if (!clip || !clip.components) return null;
+            for (var c = 0; c < clip.components.numItems; c++) {
+                var comp = clip.components[c];
+                if (!comp) continue;
+                if (comp.matchName === "ADBE Volume" || comp.displayName === "Volume") {
+                    if (comp.properties && comp.properties.numItems > 0) {
+                        for (var p = 0; p < comp.properties.numItems; p++) {
+                            var prop = comp.properties[p];
+                            if (prop && (prop.matchName === "ADBE Volume Level" || prop.displayName === "Level")) {
+                                return prop;
+                            }
+                        }
+                        if (comp.properties.numItems > 1) {
+                            return comp.properties[1];
+                        }
+                        return comp.properties[0];
+                    }
+                }
+            }
+            return null;
+        }
+
+        for (var i = 0; i < targetTrack.clips.numItems; i++) {
+            var clip = targetTrack.clips[i];
+            if (!clip) continue;
+
+            var clipStart = timeObjToSecondsExact(clip.start);
+            var clipEnd = timeObjToSecondsExact(clip.end);
+            var clipIn = timeObjToSecondsExact(clip.inPoint);
+            if (clipStart === null || clipEnd === null || clipEnd <= clipStart) continue;
+            if (clipIn === null || isNaN(clipIn)) clipIn = 0;
+
+            var levelProp = findVolumeLevelProperty(clip);
+            if (!levelProp) continue;
+
+            // Tìm tất cả các vùng ducking có giao với khoảng [clipStart, clipEnd] (kể cả phần fade)
+            var overlappingRanges = [];
+            for (var r = 0; r < ranges.length; r++) {
+                var rg = ranges[r];
+                if (!rg) continue;
+                var rStart = Number(rg.start);
+                var rEnd = Number(rg.end);
+                if (isNaN(rStart) || isNaN(rEnd) || rEnd <= rStart) continue;
+                if ((rEnd + fadeSec) >= clipStart && (rStart - fadeSec) <= clipEnd) {
+                    overlappingRanges.push({ start: rStart, end: rEnd });
+                }
+            }
+
+            if (overlappingRanges.length === 0) continue;
+
+            var toClipTime = function(seqSec) {
+                return (seqSec - clipStart) + clipIn;
+            };
+
+            var clipKeysAdded = 0;
+            var wasTimeVarying = false;
+            try { wasTimeVarying = Boolean(levelProp.isTimeVarying()); } catch (eTV) {}
+
+            // Nếu clip chưa bật TimeVarying, đọc 1 lần baseVal gốc rồi bật setTimeVarying(true)
+            var staticBaseVal = DEFAULT_ZERO_DB_LINEAR;
+            if (!wasTimeVarying) {
+                try {
+                    var rawStatic = Number(levelProp.getValue());
+                    if (!isNaN(rawStatic) && rawStatic > 0) staticBaseVal = rawStatic;
+                } catch (eSV) {}
+                try {
+                    levelProp.setTimeVarying(true);
+                } catch (eSetTV) {}
+            }
+
+            for (var k = 0; k < overlappingRanges.length; k++) {
+                var reg = overlappingRanges[k];
+                var rStart = reg.start;
+                var rEnd = reg.end;
+
+                var t1 = rStart - fadeSec;
+                var t2 = rStart;
+                var t3 = rEnd;
+                var t4 = rEnd + fadeSec;
+
+                var baseVal = staticBaseVal;
+                if (wasTimeVarying) {
+                    // Ưu tiên đọc mức nền gốc tại t1 (hoặc t4 nếu clip bắt đầu giữa vùng voice) để không bị hạ kép khi áp dụng lại
+                    var probeSeqSec;
+                    if (t1 >= clipStart && t1 <= clipEnd) {
+                        probeSeqSec = t1;
+                    } else if (t4 >= clipStart && t4 <= clipEnd) {
+                        probeSeqSec = t4;
+                    } else {
+                        probeSeqSec = Math.max(clipStart, Math.min(clipEnd, t1));
+                    }
+                    baseVal = readLevelAtClipTime(levelProp, toClipTime(probeSeqSec));
+                }
+
+                // Khi áp dụng lại mức dB mới, xóa keyframe cũ trong phạm vi vùng [t1, t4] trước khi ghi keyframe mới
+                if (isReapply && wasTimeVarying && levelProp.removeKeyRange) {
+                    try {
+                        var remFrom = toClipTime(Math.max(clipStart, t1 - 0.02));
+                        var remTo = toClipTime(Math.min(clipEnd, t4 + 0.02));
+                        if (remTo > remFrom) {
+                            levelProp.removeKeyRange(remFrom, remTo);
+                        }
+                    } catch (eRem) {}
+                }
+
+                var duckVal = Math.max(0.0001, baseVal * duckRatio);
+
+                // 1. Mốc bắt đầu hạ (t1)
+                if (t1 >= clipStart && t1 <= clipEnd) {
+                    if (setKeyPoint(levelProp, toClipTime(t1), baseVal)) clipKeysAdded++;
+                }
+
+                // 2. Mốc đạt độ nhỏ nhất (t2) hoặc clip bắt đầu ngay giữa lúc đang có voice
+                if (t2 >= clipStart && t2 <= clipEnd) {
+                    if (setKeyPoint(levelProp, toClipTime(t2), duckVal)) clipKeysAdded++;
+                } else if (rStart < clipStart && rEnd > clipStart) {
+                    var startEdge = Math.min(clipEnd, clipStart + 0.01);
+                    if (setKeyPoint(levelProp, toClipTime(startEdge), duckVal)) clipKeysAdded++;
+                }
+
+                // 3. Mốc kết thúc giữ nhỏ (t3) hoặc clip kết thúc giữa lúc đang có voice
+                if (t3 >= clipStart && t3 <= clipEnd) {
+                    if (setKeyPoint(levelProp, toClipTime(t3), duckVal)) clipKeysAdded++;
+                } else if (rStart < clipEnd && rEnd > clipEnd) {
+                    var endEdge = Math.max(clipStart, clipEnd - 0.01);
+                    if (setKeyPoint(levelProp, toClipTime(endEdge), duckVal)) clipKeysAdded++;
+                }
+
+                // 4. Mốc trả lại âm lượng cũ (t4)
+                if (t4 >= clipStart && t4 <= clipEnd) {
+                    if (setKeyPoint(levelProp, toClipTime(t4), baseVal)) clipKeysAdded++;
+                }
+            }
+
+            if (clipKeysAdded > 0) {
+                duckedClipsCount++;
+                totalKeyframesAdded += clipKeysAdded;
+            }
+        }
+
+        return JSON.stringify({
+            success: true,
+            duckedClipsCount: duckedClipsCount,
+            totalKeyframesAdded: totalKeyframesAdded,
+            mergedRegionsCount: ranges.length,
+            duckDb: duckDb,
+            fadeSec: fadeSec,
+            message: "Đã áp dụng Auto-Ducking (" + duckDb + " dB, fade " + fadeSec.toFixed(2) + "s) lên " + duckedClipsCount + " clip Track A" + (targetTrackIndex + 1) + " (" + ranges.length + " vùng gộp, " + totalKeyframesAdded + " keyframes)."
+        });
+    } catch (e) {
+        return JSON.stringify({
+            success: false,
+            error: "Lỗi ExtendScript applyAutoDuckingToTrackA1: " + e.toString() + " (Line: " + e.line + ")"
+        });
+    }
+}
